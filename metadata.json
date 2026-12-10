@@ -1,0 +1,6 @@
+{
+  "name": "YouChart",
+  "description": "Multi-exchange financial charting, watchlists, technical indicators, bar replay, touch crosshair, price alerts, and technical signals.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

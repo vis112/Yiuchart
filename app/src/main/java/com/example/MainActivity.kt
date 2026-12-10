@@ -1,0 +1,416 @@
+package com.example
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CandlestickChart
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CandlestickChart
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.network.ExchangeCatalogData
+import com.example.model.AlertHistoryEntry
+import com.example.model.FeedStatus
+import com.example.ui.charts.ChartsScreen
+import com.example.ui.charts.ChartsViewModel
+import com.example.ui.components.YouChartLogoMark
+import com.example.ui.home.HomeScreen
+import com.example.ui.menu.MenuScreen
+import com.example.ui.signals.SignalsScreen
+import com.example.ui.signals.SignalsViewModel
+import com.example.ui.theme.YcAccent
+import com.example.ui.theme.YcAmber
+import com.example.ui.theme.YcAmberSoft
+import com.example.ui.theme.YcBg
+import com.example.ui.theme.YcCardElevated
+import com.example.ui.theme.YcInk
+import com.example.ui.theme.YcLine
+import com.example.ui.theme.YcMuted
+import com.example.ui.theme.YcNeg
+import com.example.ui.theme.YcPos
+import com.example.ui.theme.YcSurface
+import com.example.ui.theme.YouChartTheme
+import com.example.ui.watchlist.WatchlistScreen
+import com.example.ui.watchlist.WatchlistViewModel
+import kotlinx.coroutines.delay
+
+object Routes {
+    const val WATCHLIST = "watchlist"
+    const val CHARTS = "charts"
+    const val SIGNALS = "signals"
+    const val MENU = "menu"
+    const val HOME = "home"
+}
+
+private data class NavTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+private val PrimaryTabs = listOf(
+    NavTab(Routes.WATCHLIST, "Watchlist", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder),
+    NavTab(Routes.CHARTS, "Chart", Icons.Filled.CandlestickChart, Icons.Outlined.CandlestickChart),
+    NavTab(Routes.SIGNALS, "AI & Signals", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    NavTab(Routes.MENU, "Menu", Icons.Filled.Menu, Icons.Outlined.Menu)
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(YcBg.toArgb()),
+            navigationBarStyle = SystemBarStyle.dark(YcSurface.toArgb())
+        )
+        val app = application as YouChartApp
+        setContent {
+            YouChartTheme {
+                YouChartMainShell(app)
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouChartMainShell(app: YouChartApp) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: Routes.WATCHLIST
+
+    val watchlistVm: WatchlistViewModel = viewModel(
+        factory = WatchlistViewModel.Factory(app.watchlistRepository, app.marketRepository)
+    )
+    val chartsVm: ChartsViewModel = viewModel(
+        factory = ChartsViewModel.Factory(app.marketRepository, app.alertsAndDrawingsRepository, app.settingsDataStore)
+    )
+    val signalsVm: SignalsViewModel = viewModel(
+        factory = SignalsViewModel.Factory(app.marketRepository, app.watchlistRepository)
+    )
+
+    val watchlistState by watchlistVm.uiState.collectAsStateWithLifecycle()
+    val chartsState by chartsVm.uiState.collectAsStateWithLifecycle()
+    val feeds by app.marketRepository.feeds.collectAsStateWithLifecycle()
+
+    var openAlertsTrigger by remember { mutableIntStateOf(0) }
+    var triggeredBanner by remember { mutableStateOf<AlertHistoryEntry?>(null) }
+    var isChartFullscreen by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val view = LocalView.current
+    val isChartScreen = currentRoute == Routes.CHARTS
+    val effectiveFullscreen = isChartScreen && isChartFullscreen
+
+    BackHandler(enabled = effectiveFullscreen) {
+        isChartFullscreen = false
+    }
+
+    LaunchedEffect(effectiveFullscreen) {
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(activity.window, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (effectiveFullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        app.alertsAndDrawingsRepository.triggeredEvents.collect { event ->
+            triggeredBanner = event
+        }
+    }
+    LaunchedEffect(triggeredBanner) {
+        if (triggeredBanner != null) {
+            delay(4500L)
+            triggeredBanner = null
+        }
+    }
+
+    fun navigateTab(route: String) {
+        if (route != Routes.CHARTS && isChartFullscreen) {
+            isChartFullscreen = false
+        }
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    Scaffold(
+        containerColor = YcBg,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            if (!isChartScreen) {
+                val up = feeds.values.count { it.status == FeedStatus.OK }
+                val err = feeds.values.count { it.status == FeedStatus.ERROR }
+                val dot = when {
+                    feeds.isEmpty() -> YcMuted
+                    up == 0 && err > 0 -> YcNeg
+                    err > 0 -> YcAmber
+                    up > 0 -> YcPos
+                    else -> YcAccent
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(YcBg.copy(alpha = 0.94f))
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .border(0.5.dp, YcLine)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Spacer(Modifier.size(24.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        YouChartLogoMark(size = 26.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = buildAnnotatedString {
+                                append("You")
+                                withStyle(SpanStyle(color = YcAccent)) { append("Chart") }
+                            },
+                            color = YcInk,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(dot)
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            if (!effectiveFullscreen) {
+                NavigationBar(
+                    containerColor = YcSurface,
+                    contentColor = YcInk,
+                    windowInsets = WindowInsets.navigationBars,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.border(0.5.dp, YcLine)
+                ) {
+                    PrimaryTabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { navigateTab(tab.route) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label
+                                )
+                            },
+                            label = {
+                                Text(tab.label, fontSize = 11.sp, maxLines = 1)
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = YcAccent,
+                                selectedTextColor = YcAccent,
+                                unselectedIconColor = YcMuted,
+                                unselectedTextColor = YcMuted,
+                                indicatorColor = YcAccent.copy(alpha = 0.14f)
+                            ),
+                            modifier = Modifier.testTag("nav_${tab.route}")
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        val topStatusModifier = when {
+            effectiveFullscreen -> Modifier.padding(innerPadding).windowInsetsPadding(WindowInsets.displayCutout)
+            isChartScreen -> Modifier.padding(innerPadding).windowInsetsPadding(WindowInsets.statusBars)
+            else -> Modifier.padding(innerPadding)
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = Routes.WATCHLIST,
+                modifier = topStatusModifier
+            ) {
+                composable(Routes.WATCHLIST) {
+                    WatchlistScreen(
+                        viewModel = watchlistVm,
+                        onOpenChart = { inst ->
+                            chartsVm.selectInstrument(inst)
+                            navigateTab(Routes.CHARTS)
+                        }
+                    )
+                }
+                composable(Routes.CHARTS) {
+                    ChartsScreen(
+                        viewModel = chartsVm,
+                        openAlertsTrigger = openAlertsTrigger,
+                        isFullscreen = effectiveFullscreen,
+                        onToggleFullscreen = { isChartFullscreen = !isChartFullscreen }
+                    )
+                }
+                composable(Routes.SIGNALS) {
+                    SignalsScreen(
+                        viewModel = signalsVm,
+                        onOpenChart = { inst ->
+                            chartsVm.selectInstrument(inst)
+                            navigateTab(Routes.CHARTS)
+                        }
+                    )
+                }
+                composable(Routes.MENU) {
+                    MenuScreen(
+                        savedWatchlistCount = watchlistState.activeList?.items?.size ?: 0,
+                        activeAlertsCount = chartsState.allAlerts.count { it.active },
+                        feeds = feeds,
+                        onNavigateHome = { navController.navigate(Routes.HOME) },
+                        onNavigateWatchlist = { navigateTab(Routes.WATCHLIST) },
+                        onNavigateCharts = { navigateTab(Routes.CHARTS) },
+                        onNavigateSignals = { navigateTab(Routes.SIGNALS) },
+                        onOpenAlertsPanel = {
+                            openAlertsTrigger++
+                            navigateTab(Routes.CHARTS)
+                        },
+                        onRefreshFeeds = { app.marketRepository.refreshAllLoadedOrCore() }
+                    )
+                }
+                composable(Routes.HOME) {
+                    HomeScreen(
+                        rows = watchlistState.rows,
+                        activeAlerts = chartsState.allAlerts.filter { it.active },
+                        onBack = { navController.popBackStack() },
+                        onOpenCharts = { navigateTab(Routes.CHARTS) },
+                        onOpenWatchlist = { navigateTab(Routes.WATCHLIST) },
+                        onOpenInstrumentChart = { inst ->
+                            chartsVm.selectInstrument(inst)
+                            navigateTab(Routes.CHARTS)
+                        }
+                    )
+                }
+            }
+
+            // Real-time Triggered Alert Banner Overlay
+            AnimatedVisibility(
+                visible = triggeredBanner != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                triggeredBanner?.let { ev ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(YcCardElevated)
+                            .border(1.dp, YcAmber, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = YcAmber, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Alert Triggered · ${ev.symbolLabel}", color = YcAmberSoft, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                "${ev.condition.label} ${ExchangeCatalogData.formatPrice(ev.targetPrice, ev.decimals)} (hit ${ExchangeCatalogData.formatPrice(ev.hitPrice, ev.decimals)})",
+                                color = YcInk,
+                                fontSize = 12.sp
+                            )
+                        }
+                        TextButton(onClick = { triggeredBanner = null }) {
+                            Text("OK", color = YcAccent, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

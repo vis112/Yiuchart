@@ -1,0 +1,655 @@
+package com.example.ui.charts
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.SettingsDataStore
+import com.example.data.local.WorkspacePreferences
+import com.example.data.network.ExchangeCatalogData
+import com.example.data.repository.AlertsAndDrawingsRepository
+import com.example.data.repository.MarketRepository
+import com.example.domain.IndicatorEngine
+import com.example.model.AlertCondition
+import com.example.model.AlertHistoryEntry
+import com.example.model.AlertTriggerMode
+import com.example.model.Candle
+import com.example.model.ChartDrawing
+import com.example.model.ChartPoint
+import com.example.model.ChartSettings
+import com.example.model.ChartType
+import com.example.model.ComputedIndicator
+import com.example.model.CrosshairMode
+import com.example.model.CustomTimeframeUnit
+import com.example.model.DrawingTool
+import com.example.model.FeedState
+import com.example.model.IndicatorConfig
+import com.example.model.IndicatorType
+import com.example.model.LayoutPreset
+import com.example.model.MarketInstrument
+import com.example.model.PriceAlert
+import com.example.model.ReplayState
+import com.example.model.TimeframeSpec
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+data class ChartPaneUiState(
+    val index: Int = 0,
+    val instrument: MarketInstrument = ExchangeCatalogData.defaultInstruments.first(),
+    val timeframe: TimeframeSpec = TimeframeSpec.fromId("1h"),
+    val candles: List<Candle> = emptyList(),
+    val visibleCandles: List<Candle> = emptyList(),
+    val overlays: List<ComputedIndicator> = emptyList(),
+    val oscillators: List<ComputedIndicator> = emptyList(),
+    val drawings: List<ChartDrawing> = emptyList(),
+    val alerts: List<PriceAlert> = emptyList(),
+    val isSimulated: Boolean = false,
+    val loading: Boolean = false,
+    val statusNote: String? = null
+)
+
+data class ChartsUiState(
+    val panes: List<ChartPaneUiState> = listOf(ChartPaneUiState()),
+    val activePaneIndex: Int = 0,
+    val chartType: ChartType = ChartType.CANDLES,
+    val settings: ChartSettings = ChartSettings(),
+    val customTimeframes: List<TimeframeSpec> = emptyList(),
+    val pinnedTimeframes: List<TimeframeSpec> = TimeframeSpec.DEFAULT_PINNED.map { TimeframeSpec.fromId(it) },
+    val favoriteTools: List<DrawingTool> = emptyList(),
+    val indicators: List<IndicatorConfig> = emptyList(),
+    val activeTool: DrawingTool = DrawingTool.CROSSHAIR,
+    val allAlerts: List<PriceAlert> = emptyList(),
+    val alertHistory: List<AlertHistoryEntry> = emptyList(),
+    val replay: ReplayState = ReplayState(),
+    val hoveredBarIndex: Int? = null
+) {
+    val activePane: ChartPaneUiState
+        get() = panes.getOrElse(activePaneIndex) { panes.first() }
+
+    val primaryInstrument: MarketInstrument
+        get() = activePane.instrument
+
+    val timeframe: TimeframeSpec
+        get() = activePane.timeframe
+
+    val candles: List<Candle>
+        get() = activePane.candles
+
+    val visibleCandles: List<Candle>
+        get() = activePane.visibleCandles
+
+    val isSimulated: Boolean
+        get() = activePane.isSimulated
+
+    val loadingCandles: Boolean
+        get() = activePane.loading
+
+    val statusNote: String?
+        get() = activePane.statusNote
+
+    val overlays: List<ComputedIndicator>
+        get() = activePane.overlays
+
+    val oscillators: List<ComputedIndicator>
+        get() = activePane.oscillators
+
+    val drawings: List<ChartDrawing>
+        get() = activePane.drawings
+
+    val alertsForSymbol: List<PriceAlert>
+        get() = activePane.alerts
+
+    val inspectedCandle: Candle?
+        get() {
+            val vis = visibleCandles
+            if (vis.isEmpty()) return null
+            val idx = hoveredBarIndex
+            return if (idx != null && idx in vis.indices) vis[idx] else vis.last()
+        }
+}
+
+private data class PaneCandleData(
+    val candles: List<Candle> = emptyList(),
+    val isSimulated: Boolean = false,
+    val loading: Boolean = false,
+    val note: String? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChartsViewModel(
+    private val marketRepo: MarketRepository,
+    private val alertsDrawingsRepo: AlertsAndDrawingsRepository,
+    private val settingsStore: SettingsDataStore
+) : ViewModel() {
+
+    private val _paneCandles = MutableStateFlow<Map<Int, PaneCandleData>>(emptyMap())
+    private val _activePaneIndex = MutableStateFlow(0)
+    private val _activeTool = MutableStateFlow(DrawingTool.CROSSHAIR)
+    private val _replay = MutableStateFlow(ReplayState())
+    private val _hoveredBar = MutableStateFlow<Int?>(null)
+
+    private var replayJob: Job? = null
+    private var pollJob: Job? = null
+
+    val feeds: StateFlow<Map<String, FeedState>> = marketRepo.feeds
+    val allInstruments: StateFlow<Map<String, MarketInstrument>> = marketRepo.instruments
+
+    private val activeKeyFlow = combine(
+        settingsStore.preferences.map { it.paneInstrumentKeys }.distinctUntilChanged(),
+        _activePaneIndex
+    ) { keys, idx ->
+        keys.getOrElse(idx) { keys.firstOrNull() ?: "binance:spot:BTCUSDT" }
+    }.distinctUntilChanged()
+
+    private val activeDrawingsFlow = activeKeyFlow.flatMapLatest { key ->
+        alertsDrawingsRepo.observeDrawings(key)
+    }
+
+    private val interactiveBundle = combine(
+        _activePaneIndex,
+        _activeTool,
+        _replay,
+        _hoveredBar,
+        activeDrawingsFlow
+    ) { paneIdx, tool, rep, hov, drw ->
+        InteractiveBundle(paneIdx, tool, rep, hov, drw)
+    }
+
+    val uiState: StateFlow<ChartsUiState> = combine(
+        settingsStore.preferences,
+        marketRepo.instruments,
+        _paneCandles,
+        interactiveBundle,
+        combine(alertsDrawingsRepo.alerts, alertsDrawingsRepo.history) { a, h -> a to h }
+    ) { prefs: WorkspacePreferences, instMap, paneMap, iBun, alertPair ->
+        val paneCount = prefs.settings.layoutPreset.paneCount
+        val clampedActive = iBun.activePaneIdx.coerceIn(0, paneCount - 1)
+        val (allAlerts, history) = alertPair
+
+        val panes = (0 until paneCount).map { idx ->
+            val key = prefs.paneInstrumentKeys.getOrElse(idx) { prefs.activeInstrumentKey }
+            val fallbackIdx = idx.coerceAtMost(ExchangeCatalogData.defaultInstruments.lastIndex)
+            val inst = instMap[key] ?: marketRepo.getInstrument(key) ?: ExchangeCatalogData.defaultInstruments[fallbackIdx]
+            val tfId = if (prefs.settings.syncTimeframe) {
+                prefs.timeframe.id
+            } else {
+                prefs.paneTimeframeIds.getOrElse(idx) { prefs.timeframe.id }
+            }
+            val tf = TimeframeSpec.fromId(tfId)
+            val data = paneMap[idx] ?: PaneCandleData(loading = true)
+            val isAct = idx == clampedActive
+            val visCandles = if (isAct && iBun.replay.active && iBun.replay.visibleCount in 1..data.candles.size) {
+                data.candles.subList(0, iBun.replay.visibleCount)
+            } else {
+                data.candles
+            }
+            val computed = if (isAct || paneCount <= 2) {
+                prefs.indicators.map { IndicatorEngine.compute(visCandles, it) }
+            } else {
+                prefs.indicators.filter { it.type.overlay }.map { IndicatorEngine.compute(visCandles, it) }
+            }
+            val overlays = computed.filter { it.config.type.overlay }
+            val oscillators = if (isAct) computed.filter { !it.config.type.overlay } else emptyList()
+            val symAlerts = allAlerts.filter { it.instrumentKey == inst.key }
+            val paneDrawings = if (isAct) iBun.drawings else emptyList()
+
+            ChartPaneUiState(
+                index = idx,
+                instrument = inst,
+                timeframe = tf,
+                candles = data.candles,
+                visibleCandles = visCandles,
+                overlays = overlays,
+                oscillators = oscillators,
+                drawings = paneDrawings,
+                alerts = symAlerts,
+                isSimulated = data.isSimulated,
+                loading = data.loading,
+                statusNote = data.note
+            )
+        }
+
+        val pinnedSpecs = prefs.pinnedTimeframes.map { TimeframeSpec.fromId(it) }
+        val favTools = prefs.favoriteTools.map { DrawingTool.fromId(it) }.distinct()
+
+        ChartsUiState(
+            panes = panes,
+            activePaneIndex = clampedActive,
+            chartType = prefs.chartType,
+            settings = prefs.settings,
+            customTimeframes = prefs.customTimeframes,
+            pinnedTimeframes = pinnedSpecs,
+            favoriteTools = favTools,
+            indicators = prefs.indicators,
+            activeTool = iBun.tool,
+            allAlerts = allAlerts,
+            alertHistory = history,
+            replay = iBun.replay,
+            hoveredBarIndex = iBun.hoveredBar
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChartsUiState())
+
+    init {
+        viewModelScope.launch {
+            settingsStore.preferences
+                .map { prefs ->
+                    PaneLoadSignature(
+                        paneCount = prefs.settings.layoutPreset.paneCount,
+                        keys = prefs.paneInstrumentKeys.take(prefs.settings.layoutPreset.paneCount),
+                        tfs = if (prefs.settings.syncTimeframe) {
+                            List(prefs.settings.layoutPreset.paneCount) { prefs.timeframe.id }
+                        } else {
+                            prefs.paneTimeframeIds.take(prefs.settings.layoutPreset.paneCount)
+                        }
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { sig ->
+                    loadAllPanes(sig)
+                    startLiveCandlePolling(sig)
+                }
+        }
+    }
+
+    private suspend fun loadAllPanes(sig: PaneLoadSignature) {
+        _replay.value = ReplayState()
+        replayJob?.cancel()
+        _paneCandles.update { cur ->
+            val next = cur.toMutableMap()
+            for (i in 0 until sig.paneCount) {
+                next[i] = (next[i] ?: PaneCandleData()).copy(loading = true)
+            }
+            next
+        }
+
+        val results = coroutineScope {
+            (0 until sig.paneCount).map { idx ->
+                async {
+                    val key = sig.keys.getOrElse(idx) { "binance:spot:BTCUSDT" }
+                    val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
+                    val fallbackIdx = idx.coerceAtMost(ExchangeCatalogData.defaultInstruments.lastIndex)
+                    val inst = marketRepo.getInstrument(key) ?: ExchangeCatalogData.defaultInstruments[fallbackIdx]
+                    val limit = if (sig.paneCount == 1) 200 else 150
+                    val res = marketRepo.fetchCandles(inst, tf, limit)
+                    res.candles.lastOrNull()?.c?.let { alertsDrawingsRepo.evaluateTick(inst.key, it) }
+                    idx to PaneCandleData(
+                        candles = res.candles,
+                        isSimulated = res.isSimulated,
+                        loading = false,
+                        note = res.note
+                    )
+                }
+            }.awaitAll()
+        }
+
+        _paneCandles.update { cur ->
+            val next = cur.toMutableMap()
+            results.forEach { (idx, data) -> next[idx] = data }
+            next
+        }
+    }
+
+    private fun startLiveCandlePolling(sig: PaneLoadSignature) {
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(12_000L)
+                if (_replay.value.active) continue
+                for (idx in 0 until sig.paneCount) {
+                    val key = sig.keys.getOrElse(idx) { continue }
+                    val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
+                    val inst = marketRepo.getInstrument(key) ?: continue
+                    val limit = if (sig.paneCount == 1) 200 else 150
+                    val res = marketRepo.fetchCandles(inst, tf, limit)
+                    if (!res.isSimulated && res.candles.isNotEmpty()) {
+                        _paneCandles.update { cur ->
+                            cur + (idx to PaneCandleData(candles = res.candles, isSimulated = false, loading = false, note = res.note))
+                        }
+                        alertsDrawingsRepo.evaluateTick(inst.key, res.candles.last().c)
+                    }
+                }
+            }
+        }
+    }
+
+    fun setActivePane(index: Int) {
+        val count = uiState.value.settings.layoutPreset.paneCount
+        _activePaneIndex.value = index.coerceIn(0, count - 1)
+        _hoveredBar.value = null
+    }
+
+    fun selectInstrument(instrument: MarketInstrument, paneIndex: Int = _activePaneIndex.value) {
+        marketRepo.rememberInstrument(instrument)
+        val syncAll = uiState.value.settings.syncSymbol
+        viewModelScope.launch {
+            settingsStore.setPaneInstrument(paneIndex, instrument.key, syncAll = syncAll)
+        }
+    }
+
+    fun setTimeframe(spec: TimeframeSpec, paneIndex: Int = _activePaneIndex.value) {
+        val syncAll = uiState.value.settings.syncTimeframe
+        viewModelScope.launch {
+            settingsStore.setTimeframe(spec, paneIndex = paneIndex, syncAll = syncAll)
+        }
+    }
+
+    fun addCustomTimeframe(value: Int, unit: CustomTimeframeUnit) {
+        val spec = TimeframeSpec.createCustom(value, unit)
+        val existingCustom = uiState.value.customTimeframes
+        val nextCustom = (existingCustom.filterNot { it.id == spec.id } + spec)
+        val nextPinned = (uiState.value.pinnedTimeframes.map { it.id } + spec.id).distinct()
+        viewModelScope.launch {
+            if (spec.isCustom) settingsStore.saveCustomTimeframes(nextCustom)
+            settingsStore.savePinnedTimeframes(nextPinned)
+            settingsStore.setTimeframe(spec, _activePaneIndex.value, uiState.value.settings.syncTimeframe)
+        }
+    }
+
+    fun removeCustomTimeframe(id: String) {
+        val nextCustom = uiState.value.customTimeframes.filterNot { it.id == id }
+        val nextPinned = uiState.value.pinnedTimeframes.map { it.id }.filterNot { it == id }
+            .ifEmpty { TimeframeSpec.DEFAULT_PINNED }
+        viewModelScope.launch {
+            settingsStore.saveCustomTimeframes(nextCustom)
+            settingsStore.savePinnedTimeframes(nextPinned)
+        }
+    }
+
+    fun togglePinTimeframe(id: String) {
+        val cur = uiState.value.pinnedTimeframes.map { it.id }
+        val next = if (id in cur) {
+            if (cur.size > 1) cur.filterNot { it == id } else cur
+        } else {
+            cur + id
+        }
+        viewModelScope.launch { settingsStore.savePinnedTimeframes(next) }
+    }
+
+    fun setChartType(type: ChartType) {
+        viewModelScope.launch { settingsStore.setChartType(type) }
+    }
+
+    fun updateSettings(settings: ChartSettings) {
+        viewModelScope.launch { settingsStore.updateSettings(settings) }
+    }
+
+    fun setLayoutPreset(preset: LayoutPreset) {
+        val current = uiState.value.settings
+        if (_activePaneIndex.value >= preset.paneCount) {
+            _activePaneIndex.value = preset.paneCount - 1
+        }
+        updateSettings(current.copy(layoutPreset = preset))
+    }
+
+    fun toggleMagnetMode() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(magnetMode = !cur.magnetMode))
+    }
+
+    fun toggleStayInDrawingMode() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(stayInDrawingMode = !cur.stayInDrawingMode))
+    }
+
+    fun setDrawingColor(colorHex: Long) {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(drawingColorHex = colorHex))
+    }
+
+    fun toggleFavoriteTool(tool: DrawingTool) {
+        val cur = uiState.value.favoriteTools.map { it.id }
+        val next = if (tool.id in cur) cur.filterNot { it == tool.id } else cur + tool.id
+        viewModelScope.launch { settingsStore.saveFavoriteTools(next) }
+    }
+
+    fun toggleDrawingsLocked() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(drawingsLocked = !cur.drawingsLocked))
+    }
+
+    fun toggleDrawingsHidden() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(drawingsHidden = !cur.drawingsHidden))
+    }
+
+    fun toggleLeftRail() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(showLeftRail = !cur.showLeftRail))
+    }
+
+    fun toggleAutoScale() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(autoScale = !cur.autoScale))
+    }
+
+    fun toggleLogScale() {
+        val cur = uiState.value.settings
+        updateSettings(cur.copy(logScale = !cur.logScale))
+    }
+
+    fun setHoveredBarIndex(idx: Int?) {
+        _hoveredBar.value = idx
+    }
+
+    fun addIndicator(type: IndicatorType) {
+        val list = uiState.value.indicators
+        val cfg = IndicatorConfig(
+            id = "ind_${UUID.randomUUID().toString().take(6)}",
+            type = type
+        )
+        viewModelScope.launch { settingsStore.setIndicators(list + cfg) }
+    }
+
+    fun toggleIndicatorVisibility(id: String) {
+        val next = uiState.value.indicators.map {
+            if (it.id == id) it.copy(visible = !it.visible) else it
+        }
+        viewModelScope.launch { settingsStore.setIndicators(next) }
+    }
+
+    fun updateIndicatorPeriod(id: String, period: Int) {
+        val next = uiState.value.indicators.map {
+            if (it.id == id) it.copy(period = period.coerceIn(1, 300)) else it
+        }
+        viewModelScope.launch { settingsStore.setIndicators(next) }
+    }
+
+    fun removeIndicator(id: String) {
+        val next = uiState.value.indicators.filterNot { it.id == id }
+        viewModelScope.launch { settingsStore.setIndicators(next) }
+    }
+
+    fun setDrawingTool(tool: DrawingTool) {
+        _activeTool.value = tool
+        val cur = uiState.value.settings
+        if (tool == DrawingTool.DOT_CURSOR && cur.crosshairMode != CrosshairMode.DOT) {
+            updateSettings(cur.copy(crosshairMode = CrosshairMode.DOT))
+        } else if (tool == DrawingTool.CROSSHAIR && cur.crosshairMode == CrosshairMode.DOT) {
+            updateSettings(cur.copy(crosshairMode = CrosshairMode.FULL))
+        }
+    }
+
+    fun addDrawing(tool: DrawingTool, points: List<ChartPoint>, paneIndex: Int = _activePaneIndex.value) {
+        if (uiState.value.settings.drawingsLocked) {
+            _activeTool.value = DrawingTool.CROSSHAIR
+            return
+        }
+        val key = uiState.value.panes.getOrElse(paneIndex) { uiState.value.activePane }.instrument.key
+        val chosenColor = uiState.value.settings.drawingColorHex
+        val color = when (tool) {
+            DrawingTool.FIB_RET, DrawingTool.FIB_EXT -> 0xFFF5A524L
+            DrawingTool.LONG_POS, DrawingTool.ARROW_UP -> 0xFF089981L
+            DrawingTool.SHORT_POS, DrawingTool.ARROW_DOWN -> 0xFFF23645L
+            DrawingTool.HIGHLIGHTER -> 0xFFF5A524L
+            else -> chosenColor
+        }
+        val drawing = ChartDrawing(
+            id = "drw_${UUID.randomUUID().toString().take(8)}",
+            instrumentKey = key,
+            tool = tool,
+            points = points,
+            colorHex = color
+        )
+        viewModelScope.launch { alertsDrawingsRepo.saveDrawing(drawing) }
+        if (!uiState.value.settings.stayInDrawingMode && !tool.isFreehand) {
+            _activeTool.value = DrawingTool.CROSSHAIR
+        }
+    }
+
+    fun deleteDrawing(id: String) {
+        if (uiState.value.settings.drawingsLocked) return
+        viewModelScope.launch { alertsDrawingsRepo.deleteDrawing(id) }
+    }
+
+    fun clearDrawings() {
+        val key = uiState.value.primaryInstrument.key
+        viewModelScope.launch { alertsDrawingsRepo.clearDrawings(key) }
+    }
+
+    // Price Alerts
+    fun createAlert(
+        condition: AlertCondition,
+        price: Double,
+        triggerMode: AlertTriggerMode,
+        message: String
+    ) {
+        val inst = uiState.value.primaryInstrument
+        val currentPrice = uiState.value.candles.lastOrNull()?.c ?: inst.price
+        val dec = inst.decimals ?: ExchangeCatalogData.inferDecimals(price)
+        viewModelScope.launch {
+            alertsDrawingsRepo.createAlert(
+                instrumentKey = inst.key,
+                symbolLabel = inst.symbol,
+                condition = condition,
+                price = price,
+                triggerMode = triggerMode,
+                message = message,
+                decimals = dec,
+                currentPrice = currentPrice
+            )
+        }
+    }
+
+    fun updateAlert(alert: PriceAlert) {
+        viewModelScope.launch { alertsDrawingsRepo.updateAlert(alert) }
+    }
+
+    fun moveAlertPrice(alert: PriceAlert, newPrice: Double) {
+        viewModelScope.launch { alertsDrawingsRepo.moveAlertPrice(alert, newPrice) }
+    }
+
+    fun toggleAlertActive(alert: PriceAlert) {
+        viewModelScope.launch { alertsDrawingsRepo.toggleAlertActive(alert) }
+    }
+
+    fun deleteAlert(id: String) {
+        viewModelScope.launch { alertsDrawingsRepo.deleteAlert(id) }
+    }
+
+    fun clearAlertHistory() {
+        viewModelScope.launch { alertsDrawingsRepo.clearHistory() }
+    }
+
+    // Bar Replay
+    fun startReplay(startBarCount: Int) {
+        val total = uiState.value.candles.size
+        if (total < 10) return
+        val clamped = startBarCount.coerceIn(10, total - 1)
+        replayJob?.cancel()
+        _replay.value = ReplayState(
+            active = true,
+            playing = false,
+            visibleCount = clamped,
+            totalCount = total,
+            speed = _replay.value.speed
+        )
+    }
+
+    fun toggleReplayPlay() {
+        val cur = _replay.value
+        if (!cur.active) return
+        val nextPlaying = !cur.playing
+        _replay.value = cur.copy(playing = nextPlaying)
+        replayJob?.cancel()
+        if (nextPlaying) {
+            replayJob = viewModelScope.launch {
+                while (isActive) {
+                    val st = _replay.value
+                    if (!st.active || !st.playing) break
+                    val delayMs = (1000f / st.speed).toLong().coerceIn(80L, 2000L)
+                    delay(delayMs)
+                    val curCount = _replay.value.visibleCount
+                    val total = uiState.value.candles.size
+                    if (curCount >= total) {
+                        _replay.value = _replay.value.copy(playing = false)
+                        break
+                    }
+                    _replay.value = _replay.value.copy(visibleCount = curCount + 1)
+                }
+            }
+        }
+    }
+
+    fun stepReplay() {
+        val cur = _replay.value
+        if (!cur.active) return
+        val total = uiState.value.candles.size
+        if (cur.visibleCount < total) {
+            _replay.value = cur.copy(visibleCount = cur.visibleCount + 1, playing = false)
+            replayJob?.cancel()
+        }
+    }
+
+    fun setReplaySpeed(speed: Float) {
+        _replay.value = _replay.value.copy(speed = speed)
+    }
+
+    fun exitReplay() {
+        replayJob?.cancel()
+        _replay.value = ReplayState()
+    }
+
+    fun requestFeeds(feedIds: List<String>) {
+        marketRepo.refreshFeeds(feedIds)
+    }
+
+    private data class PaneLoadSignature(
+        val paneCount: Int,
+        val keys: List<String>,
+        val tfs: List<String>
+    )
+
+    private data class InteractiveBundle(
+        val activePaneIdx: Int,
+        val tool: DrawingTool,
+        val replay: ReplayState,
+        val hoveredBar: Int?,
+        val drawings: List<ChartDrawing>
+    )
+
+    class Factory(
+        private val marketRepo: MarketRepository,
+        private val alertsDrawingsRepo: AlertsAndDrawingsRepository,
+        private val settingsStore: SettingsDataStore
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ChartsViewModel(marketRepo, alertsDrawingsRepo, settingsStore) as T
+        }
+    }
+}

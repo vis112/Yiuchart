@@ -1,0 +1,259 @@
+package com.example.data.repository
+
+import com.example.data.local.AlertDao
+import com.example.data.local.AlertHistoryEntity
+import com.example.data.local.ChartDrawingEntity
+import com.example.data.local.DrawingDao
+import com.example.data.local.PriceAlertEntity
+import com.example.model.AlertCondition
+import com.example.model.AlertHistoryEntry
+import com.example.model.AlertTriggerMode
+import com.example.model.ChartDrawing
+import com.example.model.ChartPoint
+import com.example.model.DrawingTool
+import com.example.model.PriceAlert
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+class AlertsAndDrawingsRepository(
+    private val alertDao: AlertDao,
+    private val drawingDao: DrawingDao
+) {
+    private val _triggeredEvents = MutableSharedFlow<AlertHistoryEntry>(extraBufferCapacity = 16)
+    val triggeredEvents: SharedFlow<AlertHistoryEntry> = _triggeredEvents.asSharedFlow()
+
+    val alerts: Flow<List<PriceAlert>> = alertDao.observeAlerts().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val history: Flow<List<AlertHistoryEntry>> = alertDao.observeHistory().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    fun observeDrawings(instrumentKey: String): Flow<List<ChartDrawing>> {
+        return drawingDao.observeDrawings(instrumentKey).map { list ->
+            list.map { it.toDomain() }
+        }
+    }
+
+    suspend fun createAlert(
+        instrumentKey: String,
+        symbolLabel: String,
+        condition: AlertCondition,
+        price: Double,
+        triggerMode: AlertTriggerMode,
+        message: String,
+        decimals: Int,
+        currentPrice: Double?
+    ): PriceAlert {
+        val alert = PriceAlert(
+            id = "al_${UUID.randomUUID().toString().take(8)}",
+            instrumentKey = instrumentKey,
+            symbolLabel = symbolLabel,
+            condition = condition,
+            price = price,
+            triggerMode = triggerMode,
+            active = true,
+            message = message.trim(),
+            decimals = decimals,
+            lastEvaluatedPrice = currentPrice,
+            createdAt = System.currentTimeMillis()
+        )
+        alertDao.upsertAlert(alert.toEntity())
+        return alert
+    }
+
+    suspend fun updateAlert(alert: PriceAlert) {
+        alertDao.upsertAlert(alert.toEntity())
+    }
+
+    suspend fun moveAlertPrice(alert: PriceAlert, newPrice: Double) {
+        if (!newPrice.isFinite() || newPrice <= 0.0) return
+        alertDao.upsertAlert(
+            alert.copy(
+                price = newPrice,
+                lastEvaluatedPrice = null
+            ).toEntity()
+        )
+    }
+
+    suspend fun toggleAlertActive(alert: PriceAlert) {
+        alertDao.upsertAlert(alert.copy(active = !alert.active).toEntity())
+    }
+
+    suspend fun deleteAlert(id: String) {
+        alertDao.deleteAlert(id)
+    }
+
+    suspend fun clearHistory() {
+        alertDao.clearHistory()
+    }
+
+    /** Evaluates active alerts against latest price tick for [instrumentKey]. */
+    suspend fun evaluateTick(instrumentKey: String, currentPrice: Double) {
+        if (!currentPrice.isFinite() || currentPrice <= 0.0) return
+        val activeForSym = alertDao.getActiveAlertsOnce().filter { it.instrumentKey == instrumentKey }
+        val now = System.currentTimeMillis()
+        for (entity in activeForSym) {
+            val prev = entity.lastEvaluatedPrice
+            val cond = AlertCondition.fromId(entity.conditionId)
+            val target = entity.price
+            val fired = when (cond) {
+                AlertCondition.ABOVE -> currentPrice > target && (prev == null || prev <= target)
+                AlertCondition.BELOW -> currentPrice < target && (prev == null || prev >= target)
+                AlertCondition.CROSSING_UP -> prev != null && prev < target && currentPrice >= target
+                AlertCondition.CROSSING_DOWN -> prev != null && prev > target && currentPrice <= target
+                AlertCondition.CROSSING -> prev != null && (
+                    (prev < target && currentPrice >= target) ||
+                        (prev > target && currentPrice <= target)
+                    )
+            }
+
+            val cooldownOk = entity.lastTriggeredAt == null || (now - entity.lastTriggeredAt) >= 30_000L
+            if (fired && cooldownOk) {
+                val trigMode = AlertTriggerMode.fromId(entity.triggerModeId)
+                val nextActive = trigMode == AlertTriggerMode.EVERY
+                val hist = AlertHistoryEntry(
+                    id = "ah_${UUID.randomUUID().toString().take(8)}",
+                    alertId = entity.id,
+                    instrumentKey = entity.instrumentKey,
+                    symbolLabel = entity.symbolLabel,
+                    condition = cond,
+                    targetPrice = target,
+                    hitPrice = currentPrice,
+                    message = entity.message,
+                    decimals = entity.decimals,
+                    triggeredAt = now
+                )
+                alertDao.insertHistory(hist.toEntity())
+                alertDao.upsertAlert(
+                    entity.copy(
+                        active = nextActive,
+                        lastEvaluatedPrice = currentPrice,
+                        triggeredCount = entity.triggeredCount + 1,
+                        lastTriggeredAt = now
+                    )
+                )
+                _triggeredEvents.tryEmit(hist)
+            } else if (prev != currentPrice) {
+                alertDao.upsertAlert(entity.copy(lastEvaluatedPrice = currentPrice))
+            }
+        }
+    }
+
+    suspend fun saveDrawing(drawing: ChartDrawing) {
+        drawingDao.upsertDrawing(drawing.toEntity())
+    }
+
+    suspend fun deleteDrawing(id: String) {
+        drawingDao.deleteDrawing(id)
+    }
+
+    suspend fun clearDrawings(instrumentKey: String) {
+        drawingDao.clearDrawings(instrumentKey)
+    }
+
+    private fun PriceAlertEntity.toDomain() = PriceAlert(
+        id = id,
+        instrumentKey = instrumentKey,
+        symbolLabel = symbolLabel,
+        condition = AlertCondition.fromId(conditionId),
+        price = price,
+        triggerMode = AlertTriggerMode.fromId(triggerModeId),
+        active = active,
+        message = message,
+        decimals = decimals,
+        lastEvaluatedPrice = lastEvaluatedPrice,
+        createdAt = createdAt,
+        triggeredCount = triggeredCount,
+        lastTriggeredAt = lastTriggeredAt
+    )
+
+    private fun PriceAlert.toEntity() = PriceAlertEntity(
+        id = id,
+        instrumentKey = instrumentKey,
+        symbolLabel = symbolLabel,
+        conditionId = condition.id,
+        price = price,
+        triggerModeId = triggerMode.id,
+        active = active,
+        message = message,
+        decimals = decimals,
+        lastEvaluatedPrice = lastEvaluatedPrice,
+        createdAt = createdAt,
+        triggeredCount = triggeredCount,
+        lastTriggeredAt = lastTriggeredAt
+    )
+
+    private fun AlertHistoryEntity.toDomain() = AlertHistoryEntry(
+        id = id,
+        alertId = alertId,
+        instrumentKey = instrumentKey,
+        symbolLabel = symbolLabel,
+        condition = AlertCondition.fromId(conditionId),
+        targetPrice = targetPrice,
+        hitPrice = hitPrice,
+        message = message,
+        decimals = decimals,
+        triggeredAt = triggeredAt
+    )
+
+    private fun AlertHistoryEntry.toEntity() = AlertHistoryEntity(
+        id = id,
+        alertId = alertId,
+        instrumentKey = instrumentKey,
+        symbolLabel = symbolLabel,
+        conditionId = condition.id,
+        targetPrice = targetPrice,
+        hitPrice = hitPrice,
+        message = message,
+        decimals = decimals,
+        triggeredAt = triggeredAt
+    )
+
+    private fun ChartDrawingEntity.toDomain(): ChartDrawing {
+        val pts = try {
+            val arr = JSONArray(pointsJson)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    add(ChartPoint(o.getDouble("x").toFloat(), o.getDouble("p")))
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return ChartDrawing(
+            id = id,
+            instrumentKey = instrumentKey,
+            tool = DrawingTool.fromId(toolId),
+            points = pts,
+            colorHex = colorHex,
+            strokeWidth = strokeWidth
+        )
+    }
+
+    private fun ChartDrawing.toEntity(): ChartDrawingEntity {
+        val arr = JSONArray()
+        points.forEach { pt ->
+            arr.put(JSONObject().apply {
+                put("x", pt.barIndex.toDouble())
+                put("p", pt.price)
+            })
+        }
+        return ChartDrawingEntity(
+            id = id,
+            instrumentKey = instrumentKey,
+            toolId = tool.id,
+            pointsJson = arr.toString(),
+            colorHex = colorHex,
+            strokeWidth = strokeWidth
+        )
+    }
+}

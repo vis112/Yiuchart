@@ -1,0 +1,983 @@
+package com.example.ui.charts
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CandlestickChart
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Functions
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.network.ExchangeCatalogData
+import com.example.model.ChartType
+import com.example.model.DrawingCategory
+import com.example.model.DrawingTool
+import com.example.model.LayoutPreset
+import com.example.model.PriceAlert
+import com.example.ui.components.ChangePercentPill
+import com.example.ui.components.InstrumentPickerSheet
+import com.example.ui.components.ProductTag
+import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.YcAccent
+import com.example.ui.theme.YcAmber
+import com.example.ui.theme.YcAmberSoft
+import com.example.ui.theme.YcBg
+import com.example.ui.theme.YcCard
+import com.example.ui.theme.YcCardElevated
+import com.example.ui.theme.YcInk
+import com.example.ui.theme.YcLine
+import com.example.ui.theme.YcMuted
+import com.example.ui.theme.YcNeg
+import com.example.ui.theme.YcPos
+import com.example.ui.theme.YcSurface
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ChartsScreen(
+    viewModel: ChartsViewModel,
+    openAlertsTrigger: Int = 0,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val feeds by viewModel.feeds.collectAsStateWithLifecycle()
+    val allInstruments by viewModel.allInstruments.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val rootView = LocalView.current
+
+    var pickerTargetPaneIndex by remember { mutableStateOf<Int?>(null) }
+    var showChartTypeMenu by remember { mutableStateOf(false) }
+    var showTimeframeSheet by remember { mutableStateOf(false) }
+    var showLayoutSheet by remember { mutableStateOf(false) }
+    var showIndicators by remember { mutableStateOf(false) }
+    var toolsDrawerOpen by remember { mutableStateOf(false) }
+    var toolsDrawerCategory by remember { mutableStateOf<DrawingCategory?>(null) }
+    var showReplay by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showAlertsPanel by remember(openAlertsTrigger) { mutableStateOf(openAlertsTrigger > 0) }
+    var alertDialogPrice by remember { mutableStateOf<Double?>(null) }
+    var showCreateAlertDialog by remember { mutableStateOf(false) }
+    var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
+
+    var chartCaptureBounds by remember { mutableStateOf<Rect?>(null) }
+    var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+
+    val inst = state.primaryInstrument
+    val dec = inst.decimals ?: ExchangeCatalogData.inferDecimals(inst.price ?: inst.refPrice)
+    val lastCandle = state.visibleCandles.lastOrNull()
+    val livePrice = lastCandle?.c ?: inst.price ?: inst.refPrice
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.settings.showCountdown, state.replay.active) {
+        if (state.settings.showCountdown && !state.replay.active) {
+            while (true) {
+                delay(1000L)
+                nowMs = System.currentTimeMillis()
+            }
+        }
+    }
+    val candleTimeFmt = remember(state.timeframe.id) {
+        if (state.timeframe.ms >= 86_400_000L) {
+            SimpleDateFormat("MMM dd, yy", Locale.US)
+        } else {
+            SimpleDateFormat("MMM dd HH:mm", Locale.US)
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize().background(YcBg)) {
+        // 1. TradingView Top Bar
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(YcSurface)
+                .border(0.5.dp, YcLine)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(YcCard)
+                    .border(1.dp, YcLine, RoundedCornerShape(8.dp))
+                    .clickable { pickerTargetPaneIndex = state.activePaneIndex }
+                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .testTag("chart_symbol_button")
+            ) {
+                Icon(Icons.Default.Search, contentDescription = "Select instrument", tint = YcAccent, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(inst.symbol, color = YcInk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        ProductTag(inst.product)
+                    }
+                    Text("${inst.source.label} · ${state.timeframe.label}", color = YcMuted, fontSize = 10.sp)
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = ExchangeCatalogData.formatPrice(livePrice, dec),
+                        color = YcInk,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                    ChangePercentPill(inst.changePercent)
+                }
+                Text(
+                    text = if (state.isSimulated) "Simulated feed" else state.statusNote ?: "${inst.source.label} live",
+                    color = if (state.isSimulated) YcAmber else YcPos,
+                    fontSize = 9.sp,
+                    maxLines = 1
+                )
+            }
+
+            if (state.loadingCandles) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = YcAccent, strokeWidth = 2.dp)
+                Spacer(Modifier.width(3.dp))
+            }
+
+            // Camera Screenshot Button
+            IconButton(
+                onClick = {
+                    capturedBitmap = ChartCaptureHelper.captureChartBounds(rootView, chartCaptureBounds)
+                },
+                modifier = Modifier.size(32.dp).testTag("chart_screenshot_button")
+            ) {
+                Icon(Icons.Default.PhotoCamera, contentDescription = "Chart snapshot", tint = YcMuted, modifier = Modifier.size(18.dp))
+            }
+
+            // Multi-chart Layout Picker Button
+            Box {
+                IconButton(
+                    onClick = { showLayoutSheet = true },
+                    modifier = Modifier.size(32.dp).testTag("chart_layout_button")
+                ) {
+                    Icon(
+                        Icons.Default.GridView,
+                        contentDescription = "Layout options",
+                        tint = if (state.settings.layoutPreset != LayoutPreset.SINGLE) YcAccent else YcMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (state.settings.layoutPreset.paneCount > 1) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 2.dp)
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(YcAccent)
+                    ) {
+                        Text("${state.settings.layoutPreset.paneCount}", color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Alerts bell with badge
+            Box {
+                IconButton(
+                    onClick = { showAlertsPanel = true },
+                    modifier = Modifier.size(32.dp).testTag("chart_alerts_button")
+                ) {
+                    Icon(
+                        Icons.Default.NotificationsActive,
+                        contentDescription = "Price alerts",
+                        tint = if (state.alertsForSymbol.any { it.active }) YcAmber else YcMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                val activeCount = state.alertsForSymbol.count { it.active }
+                if (activeCount > 0) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 2.dp)
+                            .size(13.dp)
+                            .clip(CircleShape)
+                            .background(YcAmber)
+                    ) {
+                        Text(activeCount.toString(), color = Color(0xFF16110A), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = { showSettings = true },
+                modifier = Modifier.size(32.dp).testTag("chart_settings_top_button")
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = "Chart settings", tint = YcMuted, modifier = Modifier.size(18.dp))
+            }
+
+            // Fullscreen / Landscape toggle button
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier.size(32.dp).testTag("chart_fullscreen_button")
+            ) {
+                Icon(
+                    imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                    contentDescription = if (isFullscreen) "Exit full screen" else "Full screen landscape",
+                    tint = if (isFullscreen) YcAccent else YcMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        // 2. OHLCV Crosshair / Latest Bar Readout + Active Indicators Strip
+        state.inspectedCandle?.let { c ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(YcBg)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                val col = if (c.c >= c.o) YcPos else YcNeg
+                Text(
+                    text = candleTimeFmt.format(Date(c.t)),
+                    color = YcMuted,
+                    fontFamily = JetBrainsMono,
+                    fontSize = 10.sp,
+                    modifier = Modifier.testTag("ohlcv_candle_time")
+                )
+                OhlcTag("O", ExchangeCatalogData.formatPrice(c.o, dec), col)
+                OhlcTag("H", ExchangeCatalogData.formatPrice(c.h, dec), col)
+                OhlcTag("L", ExchangeCatalogData.formatPrice(c.l, dec), col)
+                OhlcTag("C", ExchangeCatalogData.formatPrice(c.c, dec), col)
+                OhlcTag("V", ExchangeCatalogData.formatCompactVolume(c.v), YcMuted)
+
+                if (state.settings.showCountdown && !state.replay.active && lastCandle != null) {
+                    val remText = formatCandleCountdown(lastCandle.t, state.timeframe.ms, nowMs)
+                    val timerColor = if (lastCandle.c >= lastCandle.o) YcPos else YcNeg
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(timerColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .testTag("ohlcv_candle_countdown")
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = "Candle close countdown", tint = timerColor, modifier = Modifier.size(10.dp))
+                        Text(
+                            text = remText,
+                            color = timerColor,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (state.chartType == ChartType.HEIKIN_ASHI) {
+                    BadgeTag("HA", YcAccent)
+                }
+                if (state.settings.magnetMode) {
+                    BadgeTag("MAG", YcAmber)
+                }
+                if (state.settings.stayInDrawingMode) {
+                    BadgeTag("CONT", YcAccent)
+                }
+                if (state.settings.drawingsLocked) {
+                    BadgeTag("LOCK", YcAmber)
+                }
+                state.indicators.filter { it.visible }.forEach { ind ->
+                    Text(
+                        text = ind.displayLabel(),
+                        color = Color(ind.type.primaryColorHex),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(YcCard)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
+        // 3. Active Drawing Tool Banner
+        if (state.activeTool != DrawingTool.CROSSHAIR && state.activeTool != DrawingTool.DOT_CURSOR) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(YcAccent.copy(alpha = 0.14f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = when {
+                        state.settings.drawingsLocked ->
+                            "Drawings are locked — unlock on left rail to draw or erase"
+                        state.activeTool.isFreehand ->
+                            "Freehand ${state.activeTool.label}: drag across chart to draw"
+                        state.settings.stayInDrawingMode ->
+                            "${state.activeTool.label} (Continuous): ${state.activeTool.hint}"
+                        else ->
+                            "${state.activeTool.label}: ${state.activeTool.hint}"
+                    },
+                    color = YcInk,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { viewModel.setDrawingTool(DrawingTool.CROSSHAIR) }) {
+                    Text("Done", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // 4. Main Workspace: Left TradingView Tools Rail + Multi-Pane Charts + Slide-out Tools Drawer
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (state.settings.showLeftRail) {
+                TradingViewLeftRail(
+                    activeTool = state.activeTool,
+                    selectedCategory = toolsDrawerCategory,
+                    drawerOpen = toolsDrawerOpen,
+                    magnetMode = state.settings.magnetMode,
+                    stayInDrawingMode = state.settings.stayInDrawingMode,
+                    drawingsLocked = state.settings.drawingsLocked,
+                    drawingsHidden = state.settings.drawingsHidden,
+                    drawingColorHex = state.settings.drawingColorHex,
+                    drawingCount = state.drawings.size,
+                    onSelectCategoryOrToggleDrawer = { cat ->
+                        if (toolsDrawerOpen && toolsDrawerCategory == cat) {
+                            toolsDrawerOpen = false
+                        } else {
+                            toolsDrawerCategory = cat
+                            toolsDrawerOpen = true
+                        }
+                    },
+                    onSelectTool = { tool ->
+                        viewModel.setDrawingTool(tool)
+                        toolsDrawerOpen = false
+                    },
+                    onOpenToolsDrawer = {
+                        toolsDrawerCategory = null
+                        toolsDrawerOpen = true
+                    },
+                    onToggleMagnet = { viewModel.toggleMagnetMode() },
+                    onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
+                    onToggleLock = { viewModel.toggleDrawingsLocked() },
+                    onToggleHide = { viewModel.toggleDrawingsHidden() },
+                    onClearAll = { viewModel.clearDrawings() }
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .onGloballyPositioned { coords ->
+                        chartCaptureBounds = coords.boundsInRoot()
+                    }
+            ) {
+                MultiPaneChartGrid(
+                    state = state,
+                    onFocusPane = { viewModel.setActivePane(it) },
+                    onPickPaneSymbol = { pickerTargetPaneIndex = it },
+                    onCrosshairBarChanged = { viewModel.setHoveredBarIndex(it) },
+                    onAlertCreateAtPrice = { p ->
+                        alertDialogPrice = p
+                        editingAlert = null
+                        showCreateAlertDialog = true
+                    },
+                    onAlertEdit = { al ->
+                        editingAlert = al
+                        showCreateAlertDialog = true
+                    },
+                    onAlertMove = { al, newPrice ->
+                        viewModel.moveAlertPrice(al, newPrice)
+                    },
+                    onDrawingAdd = { tool, pts, paneIdx ->
+                        viewModel.addDrawing(tool, pts, paneIdx)
+                    },
+                    onDrawingDelete = { viewModel.deleteDrawing(it) },
+                    onToggleAutoScale = { viewModel.toggleAutoScale() },
+                    onToggleLogScale = { viewModel.toggleLogScale() }
+                )
+
+                // Slide-out Categorized Tools Drawer
+                TradingViewToolsDrawer(
+                    visible = toolsDrawerOpen,
+                    activeCategory = toolsDrawerCategory,
+                    activeTool = state.activeTool,
+                    favoriteTools = state.favoriteTools,
+                    drawingColorHex = state.settings.drawingColorHex,
+                    stayInDrawingMode = state.settings.stayInDrawingMode,
+                    magnetMode = state.settings.magnetMode,
+                    drawingCount = state.drawings.size,
+                    onSelectCategory = { toolsDrawerCategory = it },
+                    onSelectTool = { viewModel.setDrawingTool(it) },
+                    onToggleFavorite = { viewModel.toggleFavoriteTool(it) },
+                    onSelectColor = { viewModel.setDrawingColor(it) },
+                    onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
+                    onToggleMagnet = { viewModel.toggleMagnetMode() },
+                    onClearAll = { viewModel.clearDrawings() },
+                    onDismiss = { toolsDrawerOpen = false }
+                )
+
+                // Floating Bar Replay Control Bar
+                if (state.replay.active) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(YcCardElevated.copy(alpha = 0.96f))
+                            .border(1.dp, YcAmber.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        IconButton(onClick = { viewModel.toggleReplayPlay() }, modifier = Modifier.size(36.dp).testTag("replay_play_pause")) {
+                            Icon(
+                                imageVector = if (state.replay.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = "Play or pause replay",
+                                tint = YcAmberSoft
+                            )
+                        }
+                        IconButton(onClick = { viewModel.stepReplay() }, modifier = Modifier.size(36.dp).testTag("replay_step")) {
+                            Icon(Icons.Default.SkipNext, contentDescription = "Step forward", tint = YcInk)
+                        }
+                        Text(
+                            text = "${state.replay.visibleCount}/${state.replay.totalCount}",
+                            color = YcMuted,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp
+                        )
+                        TextButton(onClick = {
+                            val nextSpeed = when (state.replay.speed) {
+                                1f -> 2f
+                                2f -> 5f
+                                5f -> 10f
+                                else -> 1f
+                            }
+                            viewModel.setReplaySpeed(nextSpeed)
+                        }) {
+                            Text("${state.replay.speed.toInt()}×", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = { viewModel.exitReplay() }, modifier = Modifier.size(36.dp).testTag("replay_exit")) {
+                            Icon(Icons.Default.Close, contentDescription = "Exit replay", tint = YcNeg)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Bottom TradingView Timeframe Strip + Quick Actions
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(YcSurface)
+                .border(0.5.dp, YcLine)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            // Pinned quick timeframe pills
+            state.pinnedTimeframes.forEach { tfSpec ->
+                val isSelected = tfSpec.id.equals(state.timeframe.id, ignoreCase = true)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isSelected) YcAccent.copy(alpha = 0.24f) else Color.Transparent)
+                        .border(1.dp, if (isSelected) YcAccent else Color.Transparent, RoundedCornerShape(6.dp))
+                        .clickable { viewModel.setTimeframe(tfSpec) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("quick_tf_${tfSpec.id}")
+                ) {
+                    Text(
+                        text = tfSpec.label,
+                        color = if (isSelected) YcInk else YcMuted,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+
+            // If active timeframe isn't pinned (e.g. ad-hoc custom), show it + "+ TF" builder button
+            if (state.pinnedTimeframes.none { it.id.equals(state.timeframe.id, ignoreCase = true) }) {
+                ToolbarPillButton(
+                    label = state.timeframe.label,
+                    icon = null,
+                    active = true,
+                    onClick = { showTimeframeSheet = true },
+                    testTag = "active_unpinned_tf"
+                )
+            }
+
+            ToolbarPillButton(
+                label = "Custom",
+                icon = Icons.Default.Add,
+                active = false,
+                onClick = { showTimeframeSheet = true },
+                testTag = "toolbar_timeframe"
+            )
+
+            Box {
+                ToolbarPillButton(
+                    label = state.chartType.label,
+                    icon = Icons.Default.CandlestickChart,
+                    active = false,
+                    onClick = { showChartTypeMenu = true },
+                    testTag = "toolbar_chart_type"
+                )
+                DropdownMenu(
+                    expanded = showChartTypeMenu,
+                    onDismissRequest = { showChartTypeMenu = false },
+                    containerColor = YcCardElevated
+                ) {
+                    ChartType.entries.forEach { ct ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    ct.label,
+                                    color = if (ct == state.chartType) YcAccent else YcInk,
+                                    fontWeight = if (ct == state.chartType) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            onClick = {
+                                viewModel.setChartType(ct)
+                                showChartTypeMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            ToolbarPillButton(
+                label = "fx (${state.indicators.size})",
+                icon = Icons.Default.Functions,
+                active = state.indicators.isNotEmpty(),
+                onClick = { showIndicators = true },
+                testTag = "toolbar_indicators"
+            )
+            val isCursorMode = state.activeTool == DrawingTool.CROSSHAIR || state.activeTool == DrawingTool.DOT_CURSOR
+            ToolbarPillButton(
+                label = if (isCursorMode) "Tools" else state.activeTool.label,
+                icon = Icons.Default.Brush,
+                active = toolsDrawerOpen || !isCursorMode,
+                onClick = {
+                    toolsDrawerCategory = null
+                    toolsDrawerOpen = !toolsDrawerOpen
+                },
+                testTag = "toolbar_draw"
+            )
+            ToolbarPillButton(
+                label = "Replay",
+                icon = Icons.Default.FastForward,
+                active = state.replay.active,
+                onClick = { showReplay = true },
+                testTag = "toolbar_replay"
+            )
+        }
+    }
+
+    // Instrument Picker Modal for active or tapped pane
+    pickerTargetPaneIndex?.let { paneIdx ->
+        InstrumentPickerSheet(
+            title = if (state.panes.size > 1) "Select instrument · Pane ${paneIdx + 1}" else "Select instrument",
+            feeds = feeds,
+            allInstruments = allInstruments,
+            isPickerModeForWatchlist = false,
+            memberKeys = emptySet(),
+            onRequestFeeds = { viewModel.requestFeeds(it) },
+            onSelectOrToggle = { selected ->
+                viewModel.selectInstrument(selected, paneIndex = paneIdx)
+                pickerTargetPaneIndex = null
+            },
+            onDismiss = { pickerTargetPaneIndex = null }
+        )
+    }
+
+    if (showTimeframeSheet) {
+        TimeframePickerSheet(
+            activeTimeframe = state.timeframe,
+            customTimeframes = state.customTimeframes,
+            pinnedTimeframes = state.pinnedTimeframes,
+            onSelectTimeframe = { viewModel.setTimeframe(it) },
+            onAddCustomTimeframe = { valNum, unit -> viewModel.addCustomTimeframe(valNum, unit) },
+            onRemoveCustomTimeframe = { viewModel.removeCustomTimeframe(it) },
+            onTogglePin = { viewModel.togglePinTimeframe(it) },
+            onDismiss = { showTimeframeSheet = false }
+        )
+    }
+
+    if (showLayoutSheet) {
+        LayoutOptionsSheet(
+            settings = state.settings,
+            panes = state.panes,
+            activePaneIndex = state.activePaneIndex,
+            onSelectPreset = { viewModel.setLayoutPreset(it) },
+            onUpdateSettings = { viewModel.updateSettings(it) },
+            onSelectPaneSymbol = { paneIdx -> pickerTargetPaneIndex = paneIdx },
+            onDismiss = { showLayoutSheet = false }
+        )
+    }
+
+    if (showIndicators) {
+        IndicatorsSheet(
+            activeIndicators = state.indicators,
+            onAddIndicator = { viewModel.addIndicator(it) },
+            onToggleVisibility = { viewModel.toggleIndicatorVisibility(it) },
+            onUpdatePeriod = { id, p -> viewModel.updateIndicatorPeriod(id, p) },
+            onRemoveIndicator = { viewModel.removeIndicator(it) },
+            onDismiss = { showIndicators = false }
+        )
+    }
+
+    if (showReplay) {
+        BarReplaySheet(
+            symbolLabel = inst.symbol,
+            candles = state.candles,
+            replay = state.replay,
+            onStartReplay = { viewModel.startReplay(it) },
+            onExitReplay = { viewModel.exitReplay() },
+            onDismiss = { showReplay = false }
+        )
+    }
+
+    if (showSettings) {
+        ChartSettingsSheet(
+            settings = state.settings,
+            chartType = state.chartType,
+            onUpdateSettings = { viewModel.updateSettings(it) },
+            onSelectChartType = { viewModel.setChartType(it) },
+            onDismiss = { showSettings = false }
+        )
+    }
+
+    capturedBitmap?.let { bmp ->
+        SnapshotPreviewDialog(
+            bitmap = bmp,
+            symbolLabel = inst.symbol,
+            timeframeLabel = state.timeframe.label,
+            onSave = { ChartCaptureHelper.saveSnapshotToGallery(context, bmp, inst.symbol) },
+            onShare = { ChartCaptureHelper.shareSnapshot(context, bmp, inst.symbol) },
+            onDismiss = { capturedBitmap = null }
+        )
+    }
+
+    if (showAlertsPanel) {
+        AlertsManagerSheet(
+            symbolLabel = inst.symbol,
+            lastPrice = livePrice,
+            decimals = dec,
+            alerts = state.allAlerts,
+            history = state.alertHistory,
+            onCreateNew = {
+                showAlertsPanel = false
+                alertDialogPrice = livePrice
+                editingAlert = null
+                showCreateAlertDialog = true
+            },
+            onEditAlert = { al ->
+                showAlertsPanel = false
+                editingAlert = al
+                showCreateAlertDialog = true
+            },
+            onToggleActive = { viewModel.toggleAlertActive(it) },
+            onDeleteAlert = { viewModel.deleteAlert(it) },
+            onClearHistory = { viewModel.clearAlertHistory() },
+            onDismiss = { showAlertsPanel = false }
+        )
+    }
+
+    if (showCreateAlertDialog) {
+        PriceAlertDialog(
+            symbolLabel = inst.symbol,
+            lastPrice = livePrice,
+            decimals = dec,
+            initialPrice = alertDialogPrice,
+            editingAlert = editingAlert,
+            onSave = { cond, price, mode, msg ->
+                val ed = editingAlert
+                if (ed != null) {
+                    viewModel.updateAlert(
+                        ed.copy(
+                            condition = cond,
+                            price = price,
+                            triggerMode = mode,
+                            message = msg,
+                            lastEvaluatedPrice = null
+                        )
+                    )
+                } else {
+                    viewModel.createAlert(cond, price, mode, msg)
+                }
+                showCreateAlertDialog = false
+                editingAlert = null
+            },
+            onDelete = { id ->
+                viewModel.deleteAlert(id)
+                showCreateAlertDialog = false
+                editingAlert = null
+            },
+            onDismiss = {
+                showCreateAlertDialog = false
+                editingAlert = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun MultiPaneChartGrid(
+    state: ChartsUiState,
+    onFocusPane: (Int) -> Unit,
+    onPickPaneSymbol: (Int) -> Unit,
+    onCrosshairBarChanged: (Int?) -> Unit,
+    onAlertCreateAtPrice: (Double) -> Unit,
+    onAlertEdit: (PriceAlert) -> Unit,
+    onAlertMove: (PriceAlert, Double) -> Unit,
+    onDrawingAdd: (DrawingTool, List<com.example.model.ChartPoint>, Int) -> Unit,
+    onDrawingDelete: (String) -> Unit,
+    onToggleAutoScale: () -> Unit,
+    onToggleLogScale: () -> Unit
+) {
+    val panes = state.panes
+    val preset = state.settings.layoutPreset
+
+    @Composable
+    fun PaneSlot(paneIdx: Int, modifier: Modifier) {
+        val pane = panes.getOrNull(paneIdx) ?: return
+        val isActive = paneIdx == state.activePaneIndex
+        val multiPane = panes.size > 1
+        val dec = pane.instrument.decimals ?: ExchangeCatalogData.inferDecimals(pane.instrument.price ?: pane.instrument.refPrice)
+
+        Column(
+            modifier = modifier
+                .then(
+                    if (multiPane) {
+                        Modifier.border(
+                            width = if (isActive) 1.5.dp else 0.5.dp,
+                            color = if (isActive) YcAccent else YcLine
+                        )
+                    } else Modifier
+                )
+        ) {
+            if (multiPane) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isActive) YcCardElevated else YcSurface)
+                        .clickable { onFocusPane(paneIdx) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "${pane.instrument.symbol} · ${pane.timeframe.label}",
+                        color = if (isActive) YcInk else YcMuted,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onPickPaneSymbol(paneIdx) }
+                            .padding(end = 4.dp)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    val pVal = pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
+                    Text(
+                        text = ExchangeCatalogData.formatPrice(pVal, dec),
+                        color = YcInk,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            ChartCanvas(
+                candles = pane.visibleCandles,
+                timeframe = pane.timeframe,
+                chartType = state.chartType,
+                settings = state.settings,
+                decimals = dec,
+                overlays = pane.overlays,
+                oscillators = pane.oscillators,
+                alerts = pane.alerts,
+                drawings = pane.drawings,
+                activeTool = if (isActive) state.activeTool else DrawingTool.CROSSHAIR,
+                replayMode = isActive && state.replay.active,
+                onCrosshairBarChanged = { if (isActive) onCrosshairBarChanged(it) },
+                onAlertCreateAtPrice = { if (isActive) onAlertCreateAtPrice(it) },
+                onAlertEdit = { if (isActive) onAlertEdit(it) },
+                onAlertMove = { al, np -> if (isActive) onAlertMove(al, np) },
+                onDrawingAdd = { tool, pts ->
+                    onFocusPane(paneIdx)
+                    onDrawingAdd(tool, pts, paneIdx)
+                },
+                onDrawingDelete = onDrawingDelete,
+                onToggleAutoScale = if (!multiPane) onToggleAutoScale else null,
+                onToggleLogScale = if (!multiPane) onToggleLogScale else null,
+                compactMode = multiPane,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+        }
+    }
+
+    when (preset) {
+        LayoutPreset.SINGLE -> {
+            PaneSlot(0, Modifier.fillMaxSize())
+        }
+        LayoutPreset.SPLIT_2_H -> {
+            Row(Modifier.fillMaxSize()) {
+                PaneSlot(0, Modifier.weight(1f).fillMaxHeight())
+                PaneSlot(1, Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+        LayoutPreset.SPLIT_2_V -> {
+            Column(Modifier.fillMaxSize()) {
+                PaneSlot(0, Modifier.weight(1f).fillMaxWidth())
+                PaneSlot(1, Modifier.weight(1f).fillMaxWidth())
+            }
+        }
+        LayoutPreset.SPLIT_3_TOP -> {
+            Column(Modifier.fillMaxSize()) {
+                PaneSlot(0, Modifier.weight(1f).fillMaxWidth())
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    PaneSlot(1, Modifier.weight(1f).fillMaxHeight())
+                    PaneSlot(2, Modifier.weight(1f).fillMaxHeight())
+                }
+            }
+        }
+        LayoutPreset.GRID_4 -> {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    PaneSlot(0, Modifier.weight(1f).fillMaxHeight())
+                    PaneSlot(1, Modifier.weight(1f).fillMaxHeight())
+                }
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    PaneSlot(2, Modifier.weight(1f).fillMaxHeight())
+                    PaneSlot(3, Modifier.weight(1f).fillMaxHeight())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OhlcTag(prefix: String, value: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$prefix ", color = YcMuted, fontSize = 10.sp)
+        Text(value, color = color, fontFamily = JetBrainsMono, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun BadgeTag(text: String, color: Color) {
+    Text(
+        text = text,
+        color = color,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(color.copy(alpha = 0.16f))
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+    )
+}
+
+@Composable
+private fun ToolbarPillButton(
+    label: String,
+    icon: ImageVector?,
+    active: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) YcAccent.copy(alpha = 0.22f) else YcCard)
+            .border(1.dp, if (active) YcAccent else YcLine, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .testTag(testTag)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = if (active) YcAccent else YcMuted, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(label, color = if (active) YcInk else YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}

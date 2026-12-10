@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">YouChart</string>
+    <string name="tagline">Charts &amp; watchlists in one place</string>
+    <string name="welcome_title">Welcome to YouChart</string>
+    <string name="open_charts">Open Charts</string>
+    <string name="nav_watchlist">Watchlist</string>
+    <string name="nav_chart">Chart</string>
+    <string name="nav_signals">AI &amp; Signals</string>
+    <string name="nav_menu">Menu</string>
+    <string name="disclaimer_signals">Signals are generated on this device from trend, momentum and breakout rules (EMA, RSI, MACD, 20-bar range). They are educational, not financial advice.</string>
+    <string name="disclaimer_prices">Prices come straight from each exchange\'s public API. If a source is slow, blocked or missing an instrument, the row says so — values are never estimated or carried over from an earlier session.</string>
+    <string name="disclaimer_about">Prices come from public exchange endpoints; when a feed is unreachable YouChart falls back to simulated data and says so. Nothing here is financial advice.</string>
+</resources>

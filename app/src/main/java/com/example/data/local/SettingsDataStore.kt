@@ -1,0 +1,274 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.ChartSettings
+import com.example.model.ChartType
+import com.example.model.CrosshairMode
+import com.example.model.IndicatorConfig
+import com.example.model.IndicatorType
+import com.example.model.LayoutPreset
+import com.example.model.TimeframeSpec
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "youchart_prefs")
+
+data class WorkspacePreferences(
+    val activeInstrumentKey: String = "binance:spot:BTCUSDT",
+    val secondaryInstrumentKey: String = "binance:spot:ETHUSDT",
+    val paneInstrumentKeys: List<String> = listOf(
+        "binance:spot:BTCUSDT",
+        "binance:spot:ETHUSDT",
+        "binance:spot:SOLUSDT",
+        "frankfurter:forex:EURUSD"
+    ),
+    val paneTimeframeIds: List<String> = listOf("1h", "1h", "1h", "1h"),
+    val timeframe: TimeframeSpec = TimeframeSpec.fromId("1h"),
+    val customTimeframes: List<TimeframeSpec> = listOf(
+        TimeframeSpec.fromId("45m"),
+        TimeframeSpec.fromId("3h"),
+        TimeframeSpec.fromId("1M")
+    ),
+    val pinnedTimeframes: List<String> = TimeframeSpec.DEFAULT_PINNED,
+    val favoriteTools: List<String> = listOf("trendline", "hline", "fibret", "longpos", "rect", "measure"),
+    val chartType: ChartType = ChartType.CANDLES,
+    val settings: ChartSettings = ChartSettings(),
+    val indicators: List<IndicatorConfig> = listOf(
+        IndicatorConfig(id = "ind_ema_20", type = IndicatorType.EMA, period = 20),
+        IndicatorConfig(id = "ind_rsi_14", type = IndicatorType.RSI, period = 14)
+    )
+)
+
+class SettingsDataStore(private val context: Context) {
+
+    private object Keys {
+        val ACTIVE_SYMBOL = stringPreferencesKey("active_symbol")
+        val SECONDARY_SYMBOL = stringPreferencesKey("secondary_symbol")
+        val PANE_SYMBOLS_JSON = stringPreferencesKey("pane_symbols_json")
+        val PANE_TFS_JSON = stringPreferencesKey("pane_tfs_json")
+        val TIMEFRAME = stringPreferencesKey("timeframe")
+        val CUSTOM_TFS_JSON = stringPreferencesKey("custom_tfs_json")
+        val PINNED_TFS_JSON = stringPreferencesKey("pinned_tfs_json")
+        val CHART_TYPE = stringPreferencesKey("chart_type")
+        val CROSSHAIR_MODE = stringPreferencesKey("crosshair_mode")
+        val SHOW_GRID = booleanPreferencesKey("show_grid")
+        val SHOW_VOLUME = booleanPreferencesKey("show_volume")
+        val LOG_SCALE = booleanPreferencesKey("log_scale")
+        val AUTO_SCALE = booleanPreferencesKey("auto_scale")
+        val LAYOUT_PRESET = stringPreferencesKey("layout_preset")
+        val SYNC_SYMBOL = booleanPreferencesKey("sync_symbol")
+        val SYNC_TIMEFRAME = booleanPreferencesKey("sync_timeframe")
+        val MAGNET_MODE = booleanPreferencesKey("magnet_mode")
+        val STAY_DRAW_MODE = booleanPreferencesKey("stay_draw_mode")
+        val DRAWINGS_LOCKED = booleanPreferencesKey("drawings_locked")
+        val DRAWINGS_HIDDEN = booleanPreferencesKey("drawings_hidden")
+        val SHOW_LEFT_RAIL = booleanPreferencesKey("show_left_rail")
+        val SHOW_COUNTDOWN = booleanPreferencesKey("show_countdown")
+        val DRAWING_COLOR_HEX = stringPreferencesKey("drawing_color_hex")
+        val FAVORITE_TOOLS_JSON = stringPreferencesKey("favorite_tools_json")
+        val INDICATORS_JSON = stringPreferencesKey("indicators_json")
+    }
+
+    val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
+        val defaultPrefs = WorkspacePreferences()
+        val paneKeys = prefs[Keys.PANE_SYMBOLS_JSON]?.let(::parseStringList)?.takeIf { it.size >= 4 }
+            ?: listOf(
+                prefs[Keys.ACTIVE_SYMBOL] ?: defaultPrefs.paneInstrumentKeys[0],
+                prefs[Keys.SECONDARY_SYMBOL] ?: defaultPrefs.paneInstrumentKeys[1],
+                defaultPrefs.paneInstrumentKeys[2],
+                defaultPrefs.paneInstrumentKeys[3]
+            )
+        val mainTfId = prefs[Keys.TIMEFRAME] ?: defaultPrefs.timeframe.id
+        val paneTfs = prefs[Keys.PANE_TFS_JSON]?.let(::parseStringList)?.takeIf { it.size >= 4 }
+            ?: List(4) { mainTfId }
+        val customTfs = prefs[Keys.CUSTOM_TFS_JSON]?.let(::parseStringList)?.map { TimeframeSpec.fromId(it) }
+            ?: defaultPrefs.customTimeframes
+        val pinnedTfs = prefs[Keys.PINNED_TFS_JSON]?.let(::parseStringList)?.takeIf { it.isNotEmpty() }
+            ?: defaultPrefs.pinnedTimeframes
+        val favTools = prefs[Keys.FAVORITE_TOOLS_JSON]?.let(::parseStringList)
+            ?: defaultPrefs.favoriteTools
+
+        WorkspacePreferences(
+            activeInstrumentKey = paneKeys[0],
+            secondaryInstrumentKey = paneKeys[1],
+            paneInstrumentKeys = paneKeys,
+            paneTimeframeIds = paneTfs,
+            timeframe = TimeframeSpec.fromId(mainTfId),
+            customTimeframes = customTfs,
+            pinnedTimeframes = pinnedTfs,
+            favoriteTools = favTools,
+            chartType = ChartType.fromId(prefs[Keys.CHART_TYPE] ?: defaultPrefs.chartType.id),
+            settings = ChartSettings(
+                crosshairMode = CrosshairMode.fromId(prefs[Keys.CROSSHAIR_MODE] ?: CrosshairMode.FULL.id),
+                showGrid = prefs[Keys.SHOW_GRID] ?: true,
+                showVolume = prefs[Keys.SHOW_VOLUME] ?: true,
+                logScale = prefs[Keys.LOG_SCALE] ?: false,
+                autoScale = prefs[Keys.AUTO_SCALE] ?: true,
+                layoutPreset = LayoutPreset.fromId(prefs[Keys.LAYOUT_PRESET] ?: LayoutPreset.SINGLE.id),
+                syncSymbol = prefs[Keys.SYNC_SYMBOL] ?: false,
+                syncTimeframe = prefs[Keys.SYNC_TIMEFRAME] ?: true,
+                magnetMode = prefs[Keys.MAGNET_MODE] ?: false,
+                stayInDrawingMode = prefs[Keys.STAY_DRAW_MODE] ?: false,
+                drawingsLocked = prefs[Keys.DRAWINGS_LOCKED] ?: false,
+                drawingsHidden = prefs[Keys.DRAWINGS_HIDDEN] ?: false,
+                showLeftRail = prefs[Keys.SHOW_LEFT_RAIL] ?: true,
+                showCountdown = prefs[Keys.SHOW_COUNTDOWN] ?: true,
+                drawingColorHex = prefs[Keys.DRAWING_COLOR_HEX]?.toLongOrNull() ?: 0xFF2962FFL
+            ),
+            indicators = prefs[Keys.INDICATORS_JSON]?.let(::parseIndicators) ?: defaultPrefs.indicators
+        )
+    }
+
+    suspend fun setActiveInstrument(key: String) {
+        setPaneInstrument(0, key, syncAll = false)
+    }
+
+    suspend fun setSecondaryInstrument(key: String) {
+        setPaneInstrument(1, key, syncAll = false)
+    }
+
+    suspend fun setPaneInstrument(index: Int, key: String, syncAll: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.PANE_SYMBOLS_JSON]?.let(::parseStringList)?.toMutableList()
+                ?: WorkspacePreferences().paneInstrumentKeys.toMutableList()
+            while (current.size < 4) current.add("binance:spot:BTCUSDT")
+            if (syncAll) {
+                for (i in 0 until 4) current[i] = key
+            } else if (index in 0..3) {
+                current[index] = key
+            }
+            prefs[Keys.PANE_SYMBOLS_JSON] = encodeStringList(current)
+            prefs[Keys.ACTIVE_SYMBOL] = current[0]
+            prefs[Keys.SECONDARY_SYMBOL] = current[1]
+        }
+    }
+
+    suspend fun setTimeframe(spec: TimeframeSpec, paneIndex: Int = 0, syncAll: Boolean = true) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.PANE_TFS_JSON]?.let(::parseStringList)?.toMutableList()
+                ?: MutableList(4) { prefs[Keys.TIMEFRAME] ?: "1h" }
+            while (current.size < 4) current.add("1h")
+            if (syncAll) {
+                for (i in 0 until 4) current[i] = spec.id
+                prefs[Keys.TIMEFRAME] = spec.id
+            } else if (paneIndex in 0..3) {
+                current[paneIndex] = spec.id
+                if (paneIndex == 0) prefs[Keys.TIMEFRAME] = spec.id
+            }
+            prefs[Keys.PANE_TFS_JSON] = encodeStringList(current)
+        }
+    }
+
+    suspend fun saveCustomTimeframes(list: List<TimeframeSpec>) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_TFS_JSON] = encodeStringList(list.map { tf -> tf.id }.distinct())
+        }
+    }
+
+    suspend fun savePinnedTimeframes(ids: List<String>) {
+        context.dataStore.edit {
+            it[Keys.PINNED_TFS_JSON] = encodeStringList(ids.distinct())
+        }
+    }
+
+    suspend fun saveFavoriteTools(ids: List<String>) {
+        context.dataStore.edit {
+            it[Keys.FAVORITE_TOOLS_JSON] = encodeStringList(ids.distinct())
+        }
+    }
+
+    suspend fun setChartType(type: ChartType) {
+        context.dataStore.edit { it[Keys.CHART_TYPE] = type.id }
+    }
+
+    suspend fun updateSettings(settings: ChartSettings) {
+        context.dataStore.edit {
+            it[Keys.CROSSHAIR_MODE] = settings.crosshairMode.id
+            it[Keys.SHOW_GRID] = settings.showGrid
+            it[Keys.SHOW_VOLUME] = settings.showVolume
+            it[Keys.LOG_SCALE] = settings.logScale
+            it[Keys.AUTO_SCALE] = settings.autoScale
+            it[Keys.LAYOUT_PRESET] = settings.layoutPreset.id
+            it[Keys.SYNC_SYMBOL] = settings.syncSymbol
+            it[Keys.SYNC_TIMEFRAME] = settings.syncTimeframe
+            it[Keys.MAGNET_MODE] = settings.magnetMode
+            it[Keys.STAY_DRAW_MODE] = settings.stayInDrawingMode
+            it[Keys.DRAWINGS_LOCKED] = settings.drawingsLocked
+            it[Keys.DRAWINGS_HIDDEN] = settings.drawingsHidden
+            it[Keys.SHOW_LEFT_RAIL] = settings.showLeftRail
+            it[Keys.SHOW_COUNTDOWN] = settings.showCountdown
+            it[Keys.DRAWING_COLOR_HEX] = settings.drawingColorHex.toString()
+        }
+    }
+
+    suspend fun setIndicators(list: List<IndicatorConfig>) {
+        val arr = JSONArray()
+        list.forEach { ind ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", ind.id)
+                    put("type", ind.type.id)
+                    put("period", ind.period)
+                    put("period2", ind.period2)
+                    put("period3", ind.period3)
+                    put("mult", ind.mult)
+                    put("visible", ind.visible)
+                }
+            )
+        }
+        context.dataStore.edit { it[Keys.INDICATORS_JSON] = arr.toString() }
+    }
+
+    private fun encodeStringList(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun parseStringList(raw: String): List<String>? {
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseIndicators(raw: String): List<IndicatorConfig>? {
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val type = IndicatorType.fromId(o.optString("type")) ?: continue
+                    add(
+                        IndicatorConfig(
+                            id = o.optString("id"),
+                            type = type,
+                            period = o.optInt("period", type.defaultPeriod),
+                            period2 = o.optInt("period2", type.defaultPeriod2),
+                            period3 = o.optInt("period3", type.defaultPeriod3),
+                            mult = o.optDouble("mult", type.defaultMult),
+                            visible = o.optBoolean("visible", true)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
