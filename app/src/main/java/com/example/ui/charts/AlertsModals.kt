@@ -265,7 +265,7 @@ fun PriceAlertDialog(
                 ) {
                     Text(
                         text = if (editingAlert != null) "Save" else "Create",
-                        color = Color(0xFF16110A),
+                        color = com.example.ui.theme.LocalYcColors.current.onAmber,
                         fontWeight = FontWeight.Bold
                     )
                 }

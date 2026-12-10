@@ -358,7 +358,7 @@ private fun DetailedSignalCard(
             LinearProgressIndicator(
                 progress = { sig.confidence / 100f },
                 color = fg,
-                trackColor = Color.White.copy(alpha = 0.08f),
+                trackColor = YcInk.copy(alpha = 0.08f),
                 modifier = Modifier
                     .weight(1f)
                     .height(6.dp)
@@ -401,7 +401,7 @@ private fun SignalChip(label: String) {
         fontFamily = JetBrainsMono,
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(Color.White.copy(alpha = 0.06f))
+            .background(YcInk.copy(alpha = 0.06f))
             .padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }

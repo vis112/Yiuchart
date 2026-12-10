@@ -22,10 +22,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -49,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.network.ExchangeCatalogData
+import com.example.model.AppThemeMode
 import com.example.model.FeedState
 import com.example.model.FeedStatus
 import com.example.ui.components.YouChartLogoMark
@@ -62,12 +69,15 @@ import com.example.ui.theme.YcLine
 import com.example.ui.theme.YcMuted
 import com.example.ui.theme.YcNeg
 import com.example.ui.theme.YcPos
+import com.example.ui.theme.YcSurface
 
 @Composable
 fun MenuScreen(
     savedWatchlistCount: Int,
     activeAlertsCount: Int,
     feeds: Map<String, FeedState>,
+    themeMode: AppThemeMode,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
     onNavigateHome: () -> Unit,
     onNavigateWatchlist: () -> Unit,
     onNavigateCharts: () -> Unit,
@@ -86,6 +96,7 @@ fun MenuScreen(
         else -> YcPos
     }
     var diagnosticsExpanded by remember { mutableStateOf(false) }
+    var activeLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize().background(YcBg),
@@ -113,13 +124,65 @@ fun MenuScreen(
                         },
                         color = YcInk,
                         fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.4).sp
                     )
                     Text(
                         text = stringResource(R.string.tagline),
                         color = YcMuted,
                         fontSize = 12.sp
                     )
+                }
+            }
+        }
+
+        // Appearance
+        item { SectionHeader("Appearance") }
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(YcCard)
+                    .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text("Theme", color = YcInk, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(YcSurface)
+                        .border(1.dp, YcLine, RoundedCornerShape(10.dp))
+                        .padding(3.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val selected = themeMode == mode
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (selected) YcAccent else Color.Transparent)
+                                .clickable { onSelectThemeMode(mode) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("menu_theme_${mode.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (mode == AppThemeMode.DARK) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                contentDescription = null,
+                                tint = if (selected) Color.White else YcMuted,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = mode.label,
+                                color = if (selected) Color.White else YcMuted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -232,11 +295,35 @@ fun MenuScreen(
             }
         }
 
-        // About
-        item { SectionHeader("About") }
+        // About & Legal
+        item { SectionHeader("About & Legal") }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 MenuInfoRow("Version", "2.0")
+                MenuLegalRow(
+                    title = "About YouChart",
+                    icon = Icons.Default.Info,
+                    onClick = { activeLegalDoc = LegalDocumentType.ABOUT },
+                    testTag = "menu_about"
+                )
+                MenuLegalRow(
+                    title = "Terms of Service",
+                    icon = Icons.Default.Gavel,
+                    onClick = { activeLegalDoc = LegalDocumentType.TERMS },
+                    testTag = "menu_terms"
+                )
+                MenuLegalRow(
+                    title = "Privacy Policy",
+                    icon = Icons.Default.PrivacyTip,
+                    onClick = { activeLegalDoc = LegalDocumentType.PRIVACY },
+                    testTag = "menu_privacy"
+                )
+                MenuLegalRow(
+                    title = "Disclaimer",
+                    icon = Icons.Default.WarningAmber,
+                    onClick = { activeLegalDoc = LegalDocumentType.DISCLAIMER },
+                    testTag = "menu_disclaimer"
+                )
                 Text(
                     text = stringResource(R.string.disclaimer_about),
                     color = YcMuted,
@@ -248,6 +335,13 @@ fun MenuScreen(
         }
 
         item { Spacer(Modifier.height(72.dp)) }
+    }
+
+    activeLegalDoc?.let { doc ->
+        LegalInfoSheet(
+            document = doc,
+            onDismiss = { activeLegalDoc = null }
+        )
     }
 }
 
@@ -285,6 +379,30 @@ private fun MenuActionRow(
             Text(rightText, color = YcMuted, fontSize = 12.sp)
             Spacer(Modifier.width(4.dp))
         }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = YcMuted)
+    }
+}
+
+@Composable
+private fun MenuLegalRow(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(YcCard)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp)
+            .testTag(testTag)
+    ) {
+        Icon(icon, contentDescription = null, tint = YcAccent, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(title, color = YcInk, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = YcMuted)
     }
 }

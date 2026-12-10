@@ -469,6 +469,20 @@ class ChartsViewModel(
         viewModelScope.launch { settingsStore.setIndicators(next) }
     }
 
+    fun updateIndicator(updated: IndicatorConfig) {
+        val clamped = updated.copy(
+            period = if (updated.type.defaultPeriod > 0) updated.period.coerceIn(1, 300) else 0,
+            period2 = if (updated.type.defaultPeriod2 > 0) updated.period2.coerceIn(1, 300) else 0,
+            period3 = if (updated.type.defaultPeriod3 > 0) updated.period3.coerceIn(1, 300) else 0,
+            mult = updated.mult.coerceIn(0.005, 50.0),
+            crossoverPeriod = updated.crossoverPeriod.coerceIn(1, 300)
+        )
+        val next = uiState.value.indicators.map {
+            if (it.id == clamped.id) clamped else it
+        }
+        viewModelScope.launch { settingsStore.setIndicators(next) }
+    }
+
     fun removeIndicator(id: String) {
         val next = uiState.value.indicators.filterNot { it.id == id }
         viewModelScope.launch { settingsStore.setIndicators(next) }

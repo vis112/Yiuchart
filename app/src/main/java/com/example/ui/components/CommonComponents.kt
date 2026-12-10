@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -15,12 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.network.ExchangeCatalogData
 import com.example.model.MarketCategory
 import com.example.model.ProductType
@@ -41,20 +43,15 @@ import com.example.ui.theme.YcTeal
 
 @Composable
 fun YouChartLogoMark(size: Dp = 28.dp) {
-    Box(
-        contentAlignment = Alignment.Center,
+    Image(
+        painter = painterResource(id = R.drawable.yc_splash_logo),
+        contentDescription = "YouChart logo",
+        contentScale = ContentScale.Crop,
         modifier = Modifier
             .size(size)
             .clip(RoundedCornerShape(8.dp))
-            .background(Brush.linearGradient(listOf(YcAccent, Color(0xFF2555C7))))
-    ) {
-        Text(
-            text = "Y",
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.52f).sp
-        )
-    }
+            .border(1.dp, YcLine, RoundedCornerShape(8.dp))
+    )
 }
 
 @Composable

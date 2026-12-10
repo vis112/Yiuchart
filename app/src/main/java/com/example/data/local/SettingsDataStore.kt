@@ -7,10 +7,14 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppThemeMode
 import com.example.model.ChartSettings
 import com.example.model.ChartType
+import com.example.model.CrossoverMode
 import com.example.model.CrosshairMode
 import com.example.model.IndicatorConfig
+import com.example.model.IndicatorMaType
+import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
 import com.example.model.LayoutPreset
 import com.example.model.TimeframeSpec
@@ -73,6 +77,9 @@ class SettingsDataStore(private val context: Context) {
         val SHOW_LEFT_RAIL = booleanPreferencesKey("show_left_rail")
         val SHOW_COUNTDOWN = booleanPreferencesKey("show_countdown")
         val DRAWING_COLOR_HEX = stringPreferencesKey("drawing_color_hex")
+        val BULL_CANDLE_COLOR_HEX = stringPreferencesKey("bull_candle_color_hex")
+        val BEAR_CANDLE_COLOR_HEX = stringPreferencesKey("bear_candle_color_hex")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val FAVORITE_TOOLS_JSON = stringPreferencesKey("favorite_tools_json")
         val INDICATORS_JSON = stringPreferencesKey("indicators_json")
     }
@@ -121,7 +128,10 @@ class SettingsDataStore(private val context: Context) {
                 drawingsHidden = prefs[Keys.DRAWINGS_HIDDEN] ?: false,
                 showLeftRail = prefs[Keys.SHOW_LEFT_RAIL] ?: true,
                 showCountdown = prefs[Keys.SHOW_COUNTDOWN] ?: true,
-                drawingColorHex = prefs[Keys.DRAWING_COLOR_HEX]?.toLongOrNull() ?: 0xFF2962FFL
+                drawingColorHex = prefs[Keys.DRAWING_COLOR_HEX]?.toLongOrNull() ?: 0xFF2962FFL,
+                bullCandleColorHex = prefs[Keys.BULL_CANDLE_COLOR_HEX]?.toLongOrNull() ?: 0xFF089981L,
+                bearCandleColorHex = prefs[Keys.BEAR_CANDLE_COLOR_HEX]?.toLongOrNull() ?: 0xFFF23645L,
+                themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.id)
             ),
             indicators = prefs[Keys.INDICATORS_JSON]?.let(::parseIndicators) ?: defaultPrefs.indicators
         )
@@ -206,7 +216,14 @@ class SettingsDataStore(private val context: Context) {
             it[Keys.SHOW_LEFT_RAIL] = settings.showLeftRail
             it[Keys.SHOW_COUNTDOWN] = settings.showCountdown
             it[Keys.DRAWING_COLOR_HEX] = settings.drawingColorHex.toString()
+            it[Keys.BULL_CANDLE_COLOR_HEX] = settings.bullCandleColorHex.toString()
+            it[Keys.BEAR_CANDLE_COLOR_HEX] = settings.bearCandleColorHex.toString()
+            it[Keys.THEME_MODE] = settings.themeMode.id
         }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.id }
     }
 
     suspend fun setIndicators(list: List<IndicatorConfig>) {
@@ -221,6 +238,11 @@ class SettingsDataStore(private val context: Context) {
                     put("period3", ind.period3)
                     put("mult", ind.mult)
                     put("visible", ind.visible)
+                    put("source", ind.source.id)
+                    put("crossoverMode", ind.crossoverMode.id)
+                    put("crossoverPeriod", ind.crossoverPeriod)
+                    put("crossoverMaType", ind.crossoverMaType.id)
+                    put("maType", ind.maType.id)
                 }
             )
         }
@@ -262,7 +284,12 @@ class SettingsDataStore(private val context: Context) {
                             period2 = o.optInt("period2", type.defaultPeriod2),
                             period3 = o.optInt("period3", type.defaultPeriod3),
                             mult = o.optDouble("mult", type.defaultMult),
-                            visible = o.optBoolean("visible", true)
+                            visible = o.optBoolean("visible", true),
+                            source = if (o.has("source")) IndicatorSource.fromId(o.optString("source")) else type.defaultSource(),
+                            crossoverMode = CrossoverMode.fromId(o.optString("crossoverMode", CrossoverMode.OFF.id)),
+                            crossoverPeriod = o.optInt("crossoverPeriod", type.defaultCrossoverPeriod()),
+                            crossoverMaType = if (o.has("crossoverMaType")) IndicatorMaType.fromId(o.optString("crossoverMaType")) else type.defaultCrossoverMaType(),
+                            maType = IndicatorMaType.fromId(o.optString("maType", IndicatorMaType.EMA.id))
                         )
                     )
                 }

@@ -1,12 +1,14 @@
 package com.example.ui.charts
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,12 +73,14 @@ import com.example.data.network.ExchangeCatalogData
 import com.example.model.ChartType
 import com.example.model.DrawingCategory
 import com.example.model.DrawingTool
+import com.example.model.IndicatorConfig
 import com.example.model.LayoutPreset
 import com.example.model.PriceAlert
 import com.example.ui.components.ChangePercentPill
 import com.example.ui.components.InstrumentPickerSheet
 import com.example.ui.components.ProductTag
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.LocalYcColors
 import com.example.ui.theme.YcAccent
 import com.example.ui.theme.YcAmber
 import com.example.ui.theme.YcAmberSoft
@@ -115,12 +119,16 @@ fun ChartsScreen(
     var showIndicators by remember { mutableStateOf(false) }
     var toolsDrawerOpen by remember { mutableStateOf(false) }
     var toolsDrawerCategory by remember { mutableStateOf<DrawingCategory?>(null) }
+    BackHandler(enabled = toolsDrawerOpen) {
+        toolsDrawerOpen = false
+    }
     var showReplay by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAlertsPanel by remember(openAlertsTrigger) { mutableStateOf(openAlertsTrigger > 0) }
     var alertDialogPrice by remember { mutableStateOf<Double?>(null) }
     var showCreateAlertDialog by remember { mutableStateOf(false) }
     var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
+    var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
 
     var chartCaptureBounds by remember { mutableStateOf<Rect?>(null) }
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -131,7 +139,8 @@ fun ChartsScreen(
     val livePrice = lastCandle?.c ?: inst.price ?: inst.refPrice
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.settings.showCountdown, state.replay.active) {
+    LaunchedEffect(state.settings.showCountdown, state.replay.active, state.timeframe.id) {
+        nowMs = System.currentTimeMillis()
         if (state.settings.showCountdown && !state.replay.active) {
             while (true) {
                 delay(1000L)
@@ -139,6 +148,9 @@ fun ChartsScreen(
             }
         }
     }
+    val bullColor = Color(state.settings.bullCandleColorHex)
+    val bearColor = Color(state.settings.bearCandleColorHex)
+    val onAmberColor = LocalYcColors.current.onAmber
     val candleTimeFmt = remember(state.timeframe.id) {
         if (state.timeframe.ms >= 86_400_000L) {
             SimpleDateFormat("MMM dd, yy", Locale.US)
@@ -267,7 +279,7 @@ fun ChartsScreen(
                             .clip(CircleShape)
                             .background(YcAmber)
                     ) {
-                        Text(activeCount.toString(), color = Color(0xFF16110A), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        Text(activeCount.toString(), color = onAmberColor, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -293,77 +305,121 @@ fun ChartsScreen(
             }
         }
 
-        // 2. OHLCV Crosshair / Latest Bar Readout + Active Indicators Strip
+        // 2. OHLCV Crosshair / Latest Bar Readout + Pinned Candle Countdown
         state.inspectedCandle?.let { c ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(YcBg)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    .padding(end = 8.dp)
             ) {
-                val col = if (c.c >= c.o) YcPos else YcNeg
-                Text(
-                    text = candleTimeFmt.format(Date(c.t)),
-                    color = YcMuted,
-                    fontFamily = JetBrainsMono,
-                    fontSize = 10.sp,
-                    modifier = Modifier.testTag("ohlcv_candle_time")
-                )
-                OhlcTag("O", ExchangeCatalogData.formatPrice(c.o, dec), col)
-                OhlcTag("H", ExchangeCatalogData.formatPrice(c.h, dec), col)
-                OhlcTag("L", ExchangeCatalogData.formatPrice(c.l, dec), col)
-                OhlcTag("C", ExchangeCatalogData.formatPrice(c.c, dec), col)
-                OhlcTag("V", ExchangeCatalogData.formatCompactVolume(c.v), YcMuted)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    val col = if (c.c >= c.o) bullColor else bearColor
+                    Text(
+                        text = candleTimeFmt.format(Date(c.t)),
+                        color = YcMuted,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 10.sp,
+                        modifier = Modifier.testTag("ohlcv_candle_time")
+                    )
+                    OhlcTag("O", ExchangeCatalogData.formatPrice(c.o, dec), col)
+                    OhlcTag("H", ExchangeCatalogData.formatPrice(c.h, dec), col)
+                    OhlcTag("L", ExchangeCatalogData.formatPrice(c.l, dec), col)
+                    OhlcTag("C", ExchangeCatalogData.formatPrice(c.c, dec), col)
+                    OhlcTag("V", ExchangeCatalogData.formatCompactVolume(c.v), YcMuted)
+
+                    if (state.chartType == ChartType.HEIKIN_ASHI) {
+                        BadgeTag("HA", YcAccent)
+                    }
+                    if (state.settings.magnetMode) {
+                        BadgeTag("MAG", YcAmber)
+                    }
+                    if (state.settings.stayInDrawingMode) {
+                        BadgeTag("CONT", YcAccent)
+                    }
+                    if (state.settings.drawingsLocked) {
+                        BadgeTag("LOCK", YcAmber)
+                    }
+                    state.indicators.filter { it.visible }.forEach { ind ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(YcCard)
+                                .border(0.8.dp, Color(ind.type.primaryColorHex).copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                .clickable { editingIndicator = ind }
+                                .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                .testTag("chart_indicator_chip_${ind.id}")
+                        ) {
+                            Text(
+                                text = ind.displayLabel(),
+                                color = Color(ind.type.primaryColorHex),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "${ind.displayLabel()} settings",
+                                tint = YcMuted,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.removeIndicator(ind.id) }
+                                    .padding(2.dp)
+                                    .testTag("chart_indicator_remove_${ind.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Remove ${ind.displayLabel()}",
+                                    tint = YcMuted,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (state.settings.showCountdown && !state.replay.active && lastCandle != null) {
                     val remText = formatCandleCountdown(lastCandle.t, state.timeframe.ms, nowMs)
-                    val timerColor = if (lastCandle.c >= lastCandle.o) YcPos else YcNeg
+                    val timerColor = if (lastCandle.c >= lastCandle.o) bullColor else bearColor
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier
+                            .padding(start = 6.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(timerColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .border(0.6.dp, timerColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                             .testTag("ohlcv_candle_countdown")
                     ) {
-                        Icon(Icons.Default.Schedule, contentDescription = "Candle close countdown", tint = timerColor, modifier = Modifier.size(10.dp))
+                        Icon(
+                            Icons.Default.Schedule,
+                            contentDescription = "Candle close countdown",
+                            tint = timerColor,
+                            modifier = Modifier.size(10.dp)
+                        )
                         Text(
                             text = remText,
                             color = timerColor,
                             fontFamily = JetBrainsMono,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
-                }
-
-                if (state.chartType == ChartType.HEIKIN_ASHI) {
-                    BadgeTag("HA", YcAccent)
-                }
-                if (state.settings.magnetMode) {
-                    BadgeTag("MAG", YcAmber)
-                }
-                if (state.settings.stayInDrawingMode) {
-                    BadgeTag("CONT", YcAccent)
-                }
-                if (state.settings.drawingsLocked) {
-                    BadgeTag("LOCK", YcAmber)
-                }
-                state.indicators.filter { it.visible }.forEach { ind ->
-                    Text(
-                        text = ind.displayLabel(),
-                        color = Color(ind.type.primaryColorHex),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(YcCard)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
                 }
             }
         }
@@ -380,7 +436,7 @@ fun ChartsScreen(
                 Text(
                     text = when {
                         state.settings.drawingsLocked ->
-                            "Drawings are locked — unlock on left rail to draw or erase"
+                            "Drawings are locked — unlock in Tools drawer to draw or erase"
                         state.activeTool.isFreehand ->
                             "Freehand ${state.activeTool.label}: drag across chart to draw"
                         state.settings.stayInDrawingMode ->
@@ -398,99 +454,101 @@ fun ChartsScreen(
             }
         }
 
-        // 4. Main Workspace: Left TradingView Tools Rail + Multi-Pane Charts + Slide-out Tools Drawer
-        Row(
+        // 4. Main Workspace: Landscape-only Left Tools Rail + Multi-Pane Charts + Simplified Tools Drawer
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            if (state.settings.showLeftRail) {
-                TradingViewLeftRail(
-                    activeTool = state.activeTool,
-                    selectedCategory = toolsDrawerCategory,
-                    drawerOpen = toolsDrawerOpen,
-                    magnetMode = state.settings.magnetMode,
-                    stayInDrawingMode = state.settings.stayInDrawingMode,
-                    drawingsLocked = state.settings.drawingsLocked,
-                    drawingsHidden = state.settings.drawingsHidden,
-                    drawingColorHex = state.settings.drawingColorHex,
-                    drawingCount = state.drawings.size,
-                    onSelectCategoryOrToggleDrawer = { cat ->
-                        if (toolsDrawerOpen && toolsDrawerCategory == cat) {
+            val isLandscape = maxWidth > maxHeight
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (isLandscape && state.settings.showLeftRail) {
+                    TradingViewLeftRail(
+                        activeTool = state.activeTool,
+                        selectedCategory = toolsDrawerCategory,
+                        drawerOpen = toolsDrawerOpen,
+                        magnetMode = state.settings.magnetMode,
+                        stayInDrawingMode = state.settings.stayInDrawingMode,
+                        drawingsLocked = state.settings.drawingsLocked,
+                        drawingsHidden = state.settings.drawingsHidden,
+                        drawingColorHex = state.settings.drawingColorHex,
+                        drawingCount = state.drawings.size,
+                        onSelectCategoryOrToggleDrawer = { cat ->
+                            if (toolsDrawerOpen && toolsDrawerCategory == cat) {
+                                toolsDrawerOpen = false
+                            } else {
+                                toolsDrawerCategory = cat
+                                toolsDrawerOpen = true
+                            }
+                        },
+                        onSelectTool = { tool ->
+                            viewModel.setDrawingTool(tool)
                             toolsDrawerOpen = false
-                        } else {
-                            toolsDrawerCategory = cat
+                        },
+                        onOpenToolsDrawer = {
+                            toolsDrawerCategory = null
                             toolsDrawerOpen = true
+                        },
+                        onToggleMagnet = { viewModel.toggleMagnetMode() },
+                        onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
+                        onToggleLock = { viewModel.toggleDrawingsLocked() },
+                        onToggleHide = { viewModel.toggleDrawingsHidden() },
+                        onClearAll = { viewModel.clearDrawings() }
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .onGloballyPositioned { coords ->
+                            chartCaptureBounds = coords.boundsInRoot()
                         }
-                    },
-                    onSelectTool = { tool ->
-                        viewModel.setDrawingTool(tool)
-                        toolsDrawerOpen = false
-                    },
-                    onOpenToolsDrawer = {
-                        toolsDrawerCategory = null
-                        toolsDrawerOpen = true
-                    },
-                    onToggleMagnet = { viewModel.toggleMagnetMode() },
-                    onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
-                    onToggleLock = { viewModel.toggleDrawingsLocked() },
-                    onToggleHide = { viewModel.toggleDrawingsHidden() },
-                    onClearAll = { viewModel.clearDrawings() }
-                )
-            }
+                ) {
+                    MultiPaneChartGrid(
+                        state = state,
+                        onFocusPane = { viewModel.setActivePane(it) },
+                        onPickPaneSymbol = { pickerTargetPaneIndex = it },
+                        onCrosshairBarChanged = { viewModel.setHoveredBarIndex(it) },
+                        onAlertCreateAtPrice = { p ->
+                            alertDialogPrice = p
+                            editingAlert = null
+                            showCreateAlertDialog = true
+                        },
+                        onAlertEdit = { al ->
+                            editingAlert = al
+                            showCreateAlertDialog = true
+                        },
+                        onAlertMove = { al, newPrice ->
+                            viewModel.moveAlertPrice(al, newPrice)
+                        },
+                        onDrawingAdd = { tool, pts, paneIdx ->
+                            viewModel.addDrawing(tool, pts, paneIdx)
+                        },
+                        onDrawingDelete = { viewModel.deleteDrawing(it) },
+                        onToggleAutoScale = { viewModel.toggleAutoScale() },
+                        onToggleLogScale = { viewModel.toggleLogScale() }
+                    )
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .onGloballyPositioned { coords ->
-                        chartCaptureBounds = coords.boundsInRoot()
-                    }
-            ) {
-                MultiPaneChartGrid(
-                    state = state,
-                    onFocusPane = { viewModel.setActivePane(it) },
-                    onPickPaneSymbol = { pickerTargetPaneIndex = it },
-                    onCrosshairBarChanged = { viewModel.setHoveredBarIndex(it) },
-                    onAlertCreateAtPrice = { p ->
-                        alertDialogPrice = p
-                        editingAlert = null
-                        showCreateAlertDialog = true
-                    },
-                    onAlertEdit = { al ->
-                        editingAlert = al
-                        showCreateAlertDialog = true
-                    },
-                    onAlertMove = { al, newPrice ->
-                        viewModel.moveAlertPrice(al, newPrice)
-                    },
-                    onDrawingAdd = { tool, pts, paneIdx ->
-                        viewModel.addDrawing(tool, pts, paneIdx)
-                    },
-                    onDrawingDelete = { viewModel.deleteDrawing(it) },
-                    onToggleAutoScale = { viewModel.toggleAutoScale() },
-                    onToggleLogScale = { viewModel.toggleLogScale() }
-                )
-
-                // Slide-out Categorized Tools Drawer
-                TradingViewToolsDrawer(
-                    visible = toolsDrawerOpen,
-                    activeCategory = toolsDrawerCategory,
-                    activeTool = state.activeTool,
-                    favoriteTools = state.favoriteTools,
-                    drawingColorHex = state.settings.drawingColorHex,
-                    stayInDrawingMode = state.settings.stayInDrawingMode,
-                    magnetMode = state.settings.magnetMode,
-                    drawingCount = state.drawings.size,
-                    onSelectCategory = { toolsDrawerCategory = it },
-                    onSelectTool = { viewModel.setDrawingTool(it) },
-                    onToggleFavorite = { viewModel.toggleFavoriteTool(it) },
-                    onSelectColor = { viewModel.setDrawingColor(it) },
-                    onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
-                    onToggleMagnet = { viewModel.toggleMagnetMode() },
-                    onClearAll = { viewModel.clearDrawings() },
-                    onDismiss = { toolsDrawerOpen = false }
-                )
+                    TradingViewToolsDrawer(
+                        visible = toolsDrawerOpen,
+                        activeCategory = toolsDrawerCategory,
+                        activeTool = state.activeTool,
+                        drawingColorHex = state.settings.drawingColorHex,
+                        stayInDrawingMode = state.settings.stayInDrawingMode,
+                        magnetMode = state.settings.magnetMode,
+                        drawingsLocked = state.settings.drawingsLocked,
+                        drawingsHidden = state.settings.drawingsHidden,
+                        drawingCount = state.drawings.size,
+                        onSelectTool = { viewModel.setDrawingTool(it) },
+                        onSelectColor = { viewModel.setDrawingColor(it) },
+                        onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
+                        onToggleMagnet = { viewModel.toggleMagnetMode() },
+                        onToggleLock = { viewModel.toggleDrawingsLocked() },
+                        onToggleHide = { viewModel.toggleDrawingsHidden() },
+                        onClearAll = { viewModel.clearDrawings() },
+                        onDismiss = { toolsDrawerOpen = false }
+                    )
 
                 // Floating Bar Replay Control Bar
                 if (state.replay.active) {
@@ -539,6 +597,7 @@ fun ChartsScreen(
                 }
             }
         }
+    }
 
         // 5. Bottom TradingView Timeframe Strip + Quick Actions
         Row(
@@ -699,9 +758,24 @@ fun ChartsScreen(
             activeIndicators = state.indicators,
             onAddIndicator = { viewModel.addIndicator(it) },
             onToggleVisibility = { viewModel.toggleIndicatorVisibility(it) },
-            onUpdatePeriod = { id, p -> viewModel.updateIndicatorPeriod(id, p) },
+            onUpdateIndicator = { viewModel.updateIndicator(it) },
             onRemoveIndicator = { viewModel.removeIndicator(it) },
             onDismiss = { showIndicators = false }
+        )
+    }
+
+    editingIndicator?.let { ind ->
+        IndicatorSettingsDialog(
+            config = ind,
+            onSave = { updated ->
+                viewModel.updateIndicator(updated)
+                editingIndicator = null
+            },
+            onRemove = {
+                viewModel.removeIndicator(ind.id)
+                editingIndicator = null
+            },
+            onDismiss = { editingIndicator = null }
         )
     }
 

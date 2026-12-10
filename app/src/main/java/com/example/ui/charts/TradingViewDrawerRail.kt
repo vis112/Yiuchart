@@ -13,32 +13,30 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -55,16 +53,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.DrawingCategory
 import com.example.model.DrawingTool
-import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.LocalYcColors
 import com.example.ui.theme.YcAccent
 import com.example.ui.theme.YcAmber
 import com.example.ui.theme.YcBg
@@ -82,8 +78,47 @@ private val DRAWING_COLOR_SWATCHES = listOf(
     0xFFF5A524L,
     0xFFAB47BCL,
     0xFFEC407AL,
-    0xFFD1D4DCL
+    0xFF64748BL
 )
+
+private val POPULAR_TOOLS = listOf(
+    DrawingTool.TRENDLINE,
+    DrawingTool.RAY,
+    DrawingTool.HLINE,
+    DrawingTool.VLINE,
+    DrawingTool.PARALLEL,
+    DrawingTool.FIB_RET,
+    DrawingTool.LONG_POS,
+    DrawingTool.SHORT_POS,
+    DrawingTool.PRICE_RANGE,
+    DrawingTool.RECTANGLE,
+    DrawingTool.BRUSH,
+    DrawingTool.CALLOUT
+)
+
+private enum class SimpleToolTab(val label: String, val category: DrawingCategory?) {
+    POPULAR("Popular", null),
+    LINES("Lines", DrawingCategory.TREND),
+    CHANNELS("Channels", DrawingCategory.CHANNELS),
+    FIB("Fib", DrawingCategory.FIB),
+    POSITIONS("Positions", DrawingCategory.PROJECTION),
+    SHAPES("Shapes", DrawingCategory.SHAPES),
+    ALL("All", null);
+
+    companion object {
+        fun fromCategory(category: DrawingCategory?): SimpleToolTab = when (category) {
+            null -> POPULAR
+            DrawingCategory.TREND -> LINES
+            DrawingCategory.CHANNELS -> CHANNELS
+            DrawingCategory.FIB -> FIB
+            DrawingCategory.PROJECTION -> POSITIONS
+            DrawingCategory.SHAPES -> SHAPES
+            DrawingCategory.CURSOR,
+            DrawingCategory.PATTERNS,
+            DrawingCategory.ANNOTATION -> ALL
+        }
+    }
+}
 
 private fun representativeToolForCategory(category: DrawingCategory): DrawingTool = when (category) {
     DrawingCategory.CURSOR -> DrawingTool.CROSSHAIR
@@ -138,7 +173,6 @@ fun TradingViewLeftRail(
             .padding(vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Crosshair / Dot cursor button
         val cursorGlyph = if (activeTool == DrawingTool.DOT_CURSOR) DrawingTool.DOT_CURSOR else DrawingTool.CROSSHAIR
         val cursorActive = (activeTool == DrawingTool.CROSSHAIR || activeTool == DrawingTool.DOT_CURSOR) && !drawerOpen
         RailGlyphButton(
@@ -158,7 +192,6 @@ fun TradingViewLeftRail(
 
         HorizontalDivider(color = YcLine, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
 
-        // 7 TradingView drawing categories with vector glyph + corner caret
         RAIL_DRAWING_CATEGORIES.forEach { cat ->
             val catActive = (drawerOpen && selectedCategory == cat) ||
                 (!drawerOpen && activeTool.category == cat && activeTool != DrawingTool.CROSSHAIR)
@@ -175,7 +208,6 @@ fun TradingViewLeftRail(
 
         HorizontalDivider(color = YcLine, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
 
-        // Active drawing color swatch dot (tapping opens drawer with color bar)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -193,7 +225,6 @@ fun TradingViewLeftRail(
             )
         }
 
-        // Magnet Snap
         RailGlyphButton(
             active = magnetMode,
             activeTint = YcAccent,
@@ -203,7 +234,6 @@ fun TradingViewLeftRail(
             MagnetGlyph(tint = tint, size = 18.dp)
         }
 
-        // Stay in Drawing Mode
         RailGlyphButton(
             active = stayInDrawingMode,
             activeTint = YcAccent,
@@ -213,7 +243,6 @@ fun TradingViewLeftRail(
             StayDrawingGlyph(tint = tint, size = 18.dp)
         }
 
-        // Lock All Drawings
         RailGlyphButton(
             active = drawingsLocked,
             activeTint = YcAmber,
@@ -228,7 +257,6 @@ fun TradingViewLeftRail(
             )
         }
 
-        // Hide All Drawings
         RailGlyphButton(
             active = drawingsHidden,
             activeTint = YcAmber,
@@ -243,7 +271,6 @@ fun TradingViewLeftRail(
             )
         }
 
-        // Eraser Tool
         RailGlyphButton(
             active = activeTool == DrawingTool.ERASER,
             activeTint = YcNeg,
@@ -253,7 +280,6 @@ fun TradingViewLeftRail(
             TradingViewToolGlyph(tool = DrawingTool.ERASER, tint = tint, size = 18.dp)
         }
 
-        // Clear all drawings
         if (drawingCount > 0) {
             RailGlyphButton(
                 active = false,
@@ -275,20 +301,24 @@ fun TradingViewLeftRail(
 @Composable
 private fun RailGlyphButton(
     active: Boolean,
-    activeTint: Color = YcAccent,
-    defaultTint: Color = YcInk.copy(alpha = 0.78f),
+    activeTint: Color = Color.Unspecified,
+    defaultTint: Color = Color.Unspecified,
     showCaret: Boolean = false,
     onClick: () -> Unit,
     testTag: String,
     content: @Composable (Color) -> Unit
 ) {
-    val tint = if (active) activeTint else defaultTint
+    val resolvedActive = if (activeTint != Color.Unspecified) activeTint else YcAccent
+    val resolvedDefault = if (defaultTint != Color.Unspecified) defaultTint else YcInk.copy(alpha = 0.78f)
+    val caretColor = if (active) resolvedActive else YcMuted.copy(alpha = 0.7f)
+    val tint = if (active) resolvedActive else resolvedDefault
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(width = 36.dp, height = 36.dp)
             .clip(RoundedCornerShape(6.dp))
-            .background(if (active) activeTint.copy(alpha = 0.20f) else Color.Transparent)
+            .background(if (active) resolvedActive.copy(alpha = 0.20f) else Color.Transparent)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
@@ -306,7 +336,7 @@ private fun RailGlyphButton(
                     lineTo(0f, size.height)
                     close()
                 }
-                drawPath(p, if (active) activeTint else YcMuted.copy(alpha = 0.7f))
+                drawPath(p, caretColor)
             }
         }
     }
@@ -317,31 +347,34 @@ fun TradingViewToolsDrawer(
     visible: Boolean,
     activeCategory: DrawingCategory?,
     activeTool: DrawingTool,
-    favoriteTools: List<DrawingTool>,
     drawingColorHex: Long,
     stayInDrawingMode: Boolean,
     magnetMode: Boolean,
+    drawingsLocked: Boolean,
+    drawingsHidden: Boolean,
     drawingCount: Int,
-    onSelectCategory: (DrawingCategory?) -> Unit,
     onSelectTool: (DrawingTool) -> Unit,
-    onToggleFavorite: (DrawingTool) -> Unit,
     onSelectColor: (Long) -> Unit,
     onToggleStayInDrawing: () -> Unit,
     onToggleMagnet: () -> Unit,
+    onToggleLock: () -> Unit,
+    onToggleHide: () -> Unit,
     onClearAll: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (!visible) return
 
-    var searchQuery by remember { mutableStateOf("") }
+    var selectedTab by remember(activeCategory, visible) {
+        mutableStateOf(SimpleToolTab.fromCategory(activeCategory))
+    }
+    val scrimColor = LocalYcColors.current.scrim
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Scrim to dismiss
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
+                .background(scrimColor)
                 .clickable(onClick = onDismiss)
         )
 
@@ -352,8 +385,8 @@ fun TradingViewToolsDrawer(
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .widthIn(max = 320.dp)
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 300.dp)
                     .fillMaxHeight()
                     .background(YcSurface)
                     .border(0.5.dp, YcLine)
@@ -363,43 +396,37 @@ fun TradingViewToolsDrawer(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp)
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp)
                 ) {
                     Text(
-                        text = "Drawing Tools",
+                        text = "Tools",
                         color = YcInk,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "${DrawingTool.entries.size}",
-                        color = YcMuted,
-                        fontFamily = JetBrainsMono,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(YcBg)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                        fontSize = 15.sp
                     )
                     Spacer(Modifier.weight(1f))
                     if (drawingCount > 0) {
                         Text(
                             text = "Clear ($drawingCount)",
                             color = YcNeg,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable {
                                     onClearAll()
                                     onDismiss()
                                 }
-                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
                                 .testTag("drawer_clear_all")
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("drawer_close")
+                    ) {
                         Icon(
                             Icons.Default.Close,
                             contentDescription = "Close tools drawer",
@@ -409,214 +436,215 @@ fun TradingViewToolsDrawer(
                     }
                 }
 
-                // Search bar
+                // Quick actions strip (keeps Lock / Hide / Eraser / Magnet / Keep Mode reachable in portrait)
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(YcBg)
-                        .border(0.8.dp, YcLine, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = YcMuted, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (searchQuery.isEmpty()) {
-                            Text("Search ${DrawingTool.entries.size} tools...", color = YcMuted, fontSize = 12.sp)
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = YcInk, fontSize = 12.sp),
-                            cursorBrush = SolidColor(YcAccent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("drawer_search_input")
+                    QuickActionPill(
+                        label = "Cursor",
+                        active = activeTool == DrawingTool.CROSSHAIR,
+                        activeColor = YcAccent,
+                        onClick = {
+                            onSelectTool(DrawingTool.CROSSHAIR)
+                            onDismiss()
+                        },
+                        testTag = "drawer_crosshair"
+                    ) { tint ->
+                        TradingViewToolGlyph(tool = DrawingTool.CROSSHAIR, tint = tint, size = 14.dp)
+                    }
+                    QuickActionPill(
+                        label = "Eraser",
+                        active = activeTool == DrawingTool.ERASER,
+                        activeColor = YcNeg,
+                        onClick = {
+                            onSelectTool(DrawingTool.ERASER)
+                            onDismiss()
+                        },
+                        testTag = "drawer_eraser"
+                    ) { tint ->
+                        TradingViewToolGlyph(tool = DrawingTool.ERASER, tint = tint, size = 14.dp)
+                    }
+                    QuickActionPill(
+                        label = "Magnet",
+                        active = magnetMode,
+                        activeColor = YcAccent,
+                        onClick = onToggleMagnet,
+                        testTag = "drawer_magnet_mode"
+                    ) { tint ->
+                        MagnetGlyph(tint = tint, size = 14.dp)
+                    }
+                    QuickActionPill(
+                        label = "Keep",
+                        active = stayInDrawingMode,
+                        activeColor = YcAccent,
+                        onClick = onToggleStayInDrawing,
+                        testTag = "drawer_stay_mode"
+                    ) { tint ->
+                        StayDrawingGlyph(tint = tint, size = 14.dp)
+                    }
+                    QuickActionPill(
+                        label = if (drawingsLocked) "Locked" else "Lock",
+                        active = drawingsLocked,
+                        activeColor = YcAmber,
+                        onClick = onToggleLock,
+                        testTag = "drawer_lock_mode"
+                    ) { tint ->
+                        Icon(
+                            imageVector = if (drawingsLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
-                    if (searchQuery.isNotEmpty()) {
+                    QuickActionPill(
+                        label = if (drawingsHidden) "Hidden" else "Hide",
+                        active = drawingsHidden,
+                        activeColor = YcAmber,
+                        onClick = onToggleHide,
+                        testTag = "drawer_hide_mode"
+                    ) { tint ->
                         Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Clear search",
-                            tint = YcMuted,
-                            modifier = Modifier
-                                .size(15.dp)
-                                .clickable { searchQuery = "" }
+                            imageVector = if (drawingsHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
 
-                // Color & quick-mode bar
-                Column(
+                // Drawing color swatches
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        DRAWING_COLOR_SWATCHES.forEach { hex ->
-                            val selectedColor = hex == drawingColorHex
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = if (selectedColor) 1.5.dp else 0.dp,
-                                        color = if (selectedColor) YcInk else Color.Transparent,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { onSelectColor(hex) }
-                                    .testTag("drawer_color_${hex.toString(16)}")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(hex))
+                    DRAWING_COLOR_SWATCHES.forEach { hex ->
+                        val selectedColor = hex == drawingColorHex
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (selectedColor) 1.8.dp else 0.dp,
+                                    color = if (selectedColor) YcInk else Color.Transparent,
+                                    shape = CircleShape
                                 )
-                            }
+                                .clickable { onSelectColor(hex) }
+                                .testTag("drawer_color_${hex.toString(16)}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(0.8.dp, YcLine, CircleShape)
+                            )
                         }
                     }
+                }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        DrawerModeChip(
-                            label = "Stay in Drawing",
-                            active = stayInDrawingMode,
-                            onClick = onToggleStayInDrawing,
-                            modifier = Modifier.weight(1f),
-                            testTag = "drawer_stay_mode"
-                        ) { tint ->
-                            StayDrawingGlyph(tint = tint, size = 14.dp)
-                        }
-                        DrawerModeChip(
-                            label = "Magnet Snap",
-                            active = magnetMode,
-                            onClick = onToggleMagnet,
-                            modifier = Modifier.weight(1f),
-                            testTag = "drawer_magnet_mode"
-                        ) { tint ->
-                            MagnetGlyph(tint = tint, size = 14.dp)
+                // Simple category tabs
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    SimpleToolTab.entries.forEach { tab ->
+                        val isSelected = selectedTab == tab
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSelected) YcAccent.copy(alpha = 0.16f) else YcBg)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) YcAccent else YcLine,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { selectedTab = tab }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("drawer_tab_${tab.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = tab.label,
+                                color = if (isSelected) YcAccent else YcMuted,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
                         }
                     }
                 }
 
                 HorizontalDivider(color = YcLine, thickness = 0.6.dp)
 
-                // Split body: Left Category Strip + Right Hairline Tool List
-                Row(
+                // Clean 2-column tool grid
+                val toolsForTab = remember(selectedTab) {
+                    when (selectedTab) {
+                        SimpleToolTab.POPULAR -> POPULAR_TOOLS
+                        SimpleToolTab.ALL -> DrawingTool.entries.filter {
+                            it != DrawingTool.CROSSHAIR &&
+                                it != DrawingTool.DOT_CURSOR &&
+                                it != DrawingTool.ERASER
+                        }
+                        else -> DrawingTool.entries.filter { it.category == selectedTab.category }
+                    }
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    // Left category tab rail inside drawer
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(42.dp)
-                            .fillMaxHeight()
-                            .background(YcBg)
-                            .border(0.5.dp, YcLine)
-                            .verticalScroll(rememberScrollState())
-                            .padding(vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        DrawerCategoryTab(
-                            selected = activeCategory == null,
-                            onClick = { onSelectCategory(null) },
-                            testTag = "drawer_tab_all"
-                        ) { tint ->
-                            Icon(Icons.Default.Apps, contentDescription = "All categories", tint = tint, modifier = Modifier.size(18.dp))
-                        }
-
-                        DrawingCategory.entries.forEach { cat ->
-                            DrawerCategoryTab(
-                                selected = activeCategory == cat,
-                                onClick = { onSelectCategory(cat) },
-                                testTag = "drawer_tab_${cat.name.lowercase()}"
-                            ) { tint ->
-                                TradingViewToolGlyph(
-                                    tool = representativeToolForCategory(cat),
-                                    tint = tint,
-                                    size = 18.dp
+                    items(toolsForTab, key = { it.id }) { tool ->
+                        val isSelected = tool == activeTool
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) YcAccent.copy(alpha = 0.16f) else YcBg)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) YcAccent else YcLine,
+                                    shape = RoundedCornerShape(10.dp)
                                 )
-                            }
-                        }
-                    }
-
-                    // Right tool list
-                    val trimmed = searchQuery.trim()
-                    val showFavorites = trimmed.isEmpty() && activeCategory == null && favoriteTools.isNotEmpty()
-                    val categoriesToShow = if (trimmed.isNotEmpty() || activeCategory == null) {
-                        DrawingCategory.entries
-                    } else {
-                        listOf(activeCategory)
-                    }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    ) {
-                        if (showFavorites) {
-                            item(key = "hdr_favorites") {
-                                SectionHeader("FAVORITES")
-                            }
-                            items(favoriteTools, key = { "fav_${it.id}" }) { tool ->
-                                DrawerToolRow(
-                                    tool = tool,
-                                    selected = tool == activeTool,
-                                    isFavorite = true,
-                                    onSelect = {
-                                        onSelectTool(tool)
-                                        onDismiss()
-                                    },
-                                    onToggleFavorite = { onToggleFavorite(tool) }
-                                )
-                            }
-                        }
-
-                        categoriesToShow.forEach { cat ->
-                            val tools = DrawingTool.entries.filter { t ->
-                                t.category == cat && (
-                                    trimmed.isEmpty() ||
-                                        t.label.contains(trimmed, ignoreCase = true) ||
-                                        cat.label.contains(trimmed, ignoreCase = true)
-                                    )
-                            }
-                            if (tools.isNotEmpty()) {
-                                item(key = "hdr_${cat.name}") {
-                                    SectionHeader(cat.label.uppercase())
+                                .clickable {
+                                    onSelectTool(tool)
+                                    onDismiss()
                                 }
-                                items(tools, key = { it.id }) { tool ->
-                                    DrawerToolRow(
-                                        tool = tool,
-                                        selected = tool == activeTool,
-                                        isFavorite = tool in favoriteTools,
-                                        onSelect = {
-                                            onSelectTool(tool)
-                                            onDismiss()
-                                        },
-                                        onToggleFavorite = { onToggleFavorite(tool) }
-                                    )
-                                }
-                            }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("drawing_tool_${tool.id}")
+                        ) {
+                            TradingViewToolGlyph(
+                                tool = tool,
+                                tint = if (isSelected) YcAccent else YcInk,
+                                size = 18.dp
+                            )
+                            Text(
+                                text = tool.label,
+                                color = if (isSelected) YcAccent else YcInk,
+                                fontSize = 12.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-
-                        item { Spacer(Modifier.height(20.dp)) }
                     }
                 }
             }
@@ -625,162 +653,34 @@ fun TradingViewToolsDrawer(
 }
 
 @Composable
-private fun DrawerCategoryTab(
-    selected: Boolean,
-    onClick: () -> Unit,
-    testTag: String,
-    content: @Composable (Color) -> Unit
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .background(if (selected) YcSurface else Color.Transparent)
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(2.5.dp)
-                    .height(22.dp)
-                    .background(YcAccent)
-            )
-        }
-        content(if (selected) YcAccent else YcMuted)
-    }
-}
-
-@Composable
-private fun DrawerModeChip(
+private fun QuickActionPill(
     label: String,
     active: Boolean,
+    activeColor: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
     testTag: String,
     iconContent: @Composable (Color) -> Unit
 ) {
-    val tint = if (active) YcAccent else YcMuted
+    val tint = if (active) activeColor else YcMuted
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-        modifier = modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(5.dp))
-            .background(if (active) YcAccent.copy(alpha = 0.16f) else YcBg)
-            .border(0.8.dp, if (active) YcAccent else YcLine, RoundedCornerShape(5.dp))
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) activeColor.copy(alpha = 0.16f) else YcBg)
+            .border(1.dp, if (active) activeColor else YcLine, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp)
+            .padding(horizontal = 9.dp, vertical = 6.dp)
             .testTag(testTag)
     ) {
         iconContent(tint)
-        Spacer(Modifier.width(5.dp))
         Text(
             text = label,
             color = if (active) YcInk else YcMuted,
-            fontSize = 10.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(YcBg.copy(alpha = 0.55f))
-    ) {
-        Text(
-            text = title,
-            color = YcMuted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.7.sp,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
-        HorizontalDivider(color = YcLine.copy(alpha = 0.5f), thickness = 0.5.dp)
-    }
-}
-
-@Composable
-private fun DrawerToolRow(
-    tool: DrawingTool,
-    selected: Boolean,
-    isFavorite: Boolean,
-    onSelect: () -> Unit,
-    onToggleFavorite: () -> Unit
-) {
-    val pointsTag = when {
-        tool.isFreehand -> "Free"
-        tool.requiredPoints == 0 -> "Mode"
-        else -> "${tool.requiredPoints}pt"
-    }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .background(if (selected) YcAccent.copy(alpha = 0.14f) else Color.Transparent)
-                .clickable(onClick = onSelect)
-                .testTag("drawing_tool_${tool.id}")
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .fillMaxHeight()
-                    .background(if (selected) YcAccent else Color.Transparent)
-            )
-            Spacer(Modifier.width(7.dp))
-            TradingViewToolGlyph(
-                tool = tool,
-                tint = if (selected) YcAccent else YcInk,
-                size = 19.dp
-            )
-            Spacer(Modifier.width(9.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tool.label,
-                    color = if (selected) YcInk else YcInk.copy(alpha = 0.92f),
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = tool.hint,
-                    color = YcMuted,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                text = pointsTag,
-                color = if (selected) YcAccent else YcMuted.copy(alpha = 0.8f),
-                fontFamily = JetBrainsMono,
-                fontSize = 9.sp,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier
-                    .size(32.dp)
-                    .testTag("fav_tool_${tool.id}")
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                    contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
-                    tint = if (isFavorite) YcAmber else YcMuted.copy(alpha = 0.65f),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-        HorizontalDivider(color = YcLine.copy(alpha = 0.4f), thickness = 0.5.dp)
     }
 }

@@ -11,8 +11,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,13 +26,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -59,12 +65,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -81,8 +90,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.WorkspacePreferences
 import com.example.data.network.ExchangeCatalogData
 import com.example.model.AlertHistoryEntry
+import com.example.model.AppThemeMode
 import com.example.model.FeedStatus
 import com.example.ui.charts.ChartsScreen
 import com.example.ui.charts.ChartsViewModel
@@ -91,6 +102,8 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.menu.MenuScreen
 import com.example.ui.signals.SignalsScreen
 import com.example.ui.signals.SignalsViewModel
+import com.example.ui.theme.DarkYouChartColors
+import com.example.ui.theme.WhiteYouChartColors
 import com.example.ui.theme.YcAccent
 import com.example.ui.theme.YcAmber
 import com.example.ui.theme.YcAmberSoft
@@ -106,6 +119,8 @@ import com.example.ui.theme.YouChartTheme
 import com.example.ui.watchlist.WatchlistScreen
 import com.example.ui.watchlist.WatchlistViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 object Routes {
     const val WATCHLIST = "watchlist"
@@ -130,17 +145,111 @@ private val PrimaryTabs = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    private var currentFullscreen: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(YcBg.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(YcSurface.toArgb())
+            statusBarStyle = SystemBarStyle.dark(DarkYouChartColors.bg.toArgb()),
+            navigationBarStyle = SystemBarStyle.dark(DarkYouChartColors.surface.toArgb())
         )
+        applySystemBarPolicy(isFullscreen = false)
         val app = application as YouChartApp
         setContent {
-            YouChartTheme {
-                YouChartMainShell(app)
+            val prefs by app.settingsDataStore.preferences.collectAsStateWithLifecycle(
+                initialValue = WorkspacePreferences()
+            )
+            var showSplash by remember { mutableStateOf(true) }
+            LaunchedEffect(Unit) {
+                delay(1300L)
+                showSplash = false
             }
+
+            val themeMode = prefs.settings.themeMode
+            LaunchedEffect(themeMode, showSplash) {
+                val isWhite = !showSplash && themeMode == AppThemeMode.WHITE
+                enableEdgeToEdge(
+                    statusBarStyle = if (isWhite) {
+                        SystemBarStyle.light(WhiteYouChartColors.bg.toArgb(), WhiteYouChartColors.bg.toArgb())
+                    } else {
+                        SystemBarStyle.dark(
+                            if (showSplash) Color.Black.toArgb() else DarkYouChartColors.bg.toArgb()
+                        )
+                    },
+                    navigationBarStyle = if (isWhite) {
+                        SystemBarStyle.light(WhiteYouChartColors.surface.toArgb(), WhiteYouChartColors.surface.toArgb())
+                    } else {
+                        SystemBarStyle.dark(
+                            if (showSplash) Color.Black.toArgb() else DarkYouChartColors.surface.toArgb()
+                        )
+                    }
+                )
+                applySystemBarPolicy(currentFullscreen)
+            }
+            YouChartTheme(themeMode = themeMode) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    YouChartMainShell(app)
+                    YouChartSplashOverlay(visible = showSplash)
+                }
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applySystemBarPolicy(currentFullscreen)
+        }
+    }
+
+    internal fun applySystemBarPolicy(isFullscreen: Boolean) {
+        currentFullscreen = isFullscreen
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.statusBars())
+        if (isFullscreen) {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        }
+    }
+}
+
+@Composable
+private fun YouChartSplashOverlay(visible: Boolean) {
+    var startAnim by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        startAnim = true
+    }
+    val logoScale by animateFloatAsState(
+        targetValue = if (startAnim) 1f else 0.84f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "splashLogoScale"
+    )
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(350))
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("splash_screen")
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.yc_splash_logo),
+                contentDescription = "YouChart splash logo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(220.dp)
+                    .scale(logoScale)
+            )
         }
     }
 }
@@ -164,6 +273,7 @@ private fun YouChartMainShell(app: YouChartApp) {
     val watchlistState by watchlistVm.uiState.collectAsStateWithLifecycle()
     val chartsState by chartsVm.uiState.collectAsStateWithLifecycle()
     val feeds by app.marketRepository.feeds.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
 
     var openAlertsTrigger by remember { mutableIntStateOf(0) }
     var triggeredBanner by remember { mutableStateOf<AlertHistoryEntry?>(null) }
@@ -177,17 +287,26 @@ private fun YouChartMainShell(app: YouChartApp) {
     BackHandler(enabled = effectiveFullscreen) {
         isChartFullscreen = false
     }
+    BackHandler(enabled = isChartScreen && !effectiveFullscreen) {
+        // Keep user on Chart screen when swiping edges; switch tabs via bottom navigation
+    }
 
     LaunchedEffect(effectiveFullscreen) {
         val activity = context.findActivity() ?: return@LaunchedEffect
-        val controller = WindowCompat.getInsetsController(activity.window, view)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (effectiveFullscreen) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        (activity as? MainActivity)?.applySystemBarPolicy(effectiveFullscreen) ?: run {
+            val controller = WindowCompat.getInsetsController(activity.window, view)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+            if (effectiveFullscreen) {
+                controller.hide(WindowInsetsCompat.Type.navigationBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+            }
+        }
+        activity.requestedOrientation = if (effectiveFullscreen) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -236,22 +355,25 @@ private fun YouChartMainShell(app: YouChartApp) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(YcBg.copy(alpha = 0.94f))
-                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .border(0.5.dp, YcLine)
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Spacer(Modifier.size(24.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        YouChartLogoMark(size = 26.dp)
-                        Spacer(Modifier.width(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("header_logo")
+                    ) {
+                        YouChartLogoMark(size = 28.dp)
+                        Spacer(Modifier.width(9.dp))
                         Text(
                             text = buildAnnotatedString {
                                 append("You")
                                 withStyle(SpanStyle(color = YcAccent)) { append("Chart") }
                             },
                             color = YcInk,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp
                         )
                     }
                     Box(
@@ -302,7 +424,7 @@ private fun YouChartMainShell(app: YouChartApp) {
     ) { innerPadding ->
         val topStatusModifier = when {
             effectiveFullscreen -> Modifier.padding(innerPadding).windowInsetsPadding(WindowInsets.displayCutout)
-            isChartScreen -> Modifier.padding(innerPadding).windowInsetsPadding(WindowInsets.statusBars)
+            isChartScreen -> Modifier.padding(innerPadding).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             else -> Modifier.padding(innerPadding)
         }
 
@@ -343,6 +465,10 @@ private fun YouChartMainShell(app: YouChartApp) {
                         savedWatchlistCount = watchlistState.activeList?.items?.size ?: 0,
                         activeAlertsCount = chartsState.allAlerts.count { it.active },
                         feeds = feeds,
+                        themeMode = chartsState.settings.themeMode,
+                        onSelectThemeMode = { mode ->
+                            scope.launch { app.settingsDataStore.setThemeMode(mode) }
+                        },
                         onNavigateHome = { navController.navigate(Routes.HOME) },
                         onNavigateWatchlist = { navigateTab(Routes.WATCHLIST) },
                         onNavigateCharts = { navigateTab(Routes.CHARTS) },
@@ -376,7 +502,7 @@ private fun YouChartMainShell(app: YouChartApp) {
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 triggeredBanner?.let { ev ->

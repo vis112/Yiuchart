@@ -1,5 +1,6 @@
 package com.example.ui.charts
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,16 +23,26 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -47,24 +58,34 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AppThemeMode
 import com.example.model.Candle
 import com.example.model.ChartSettings
 import com.example.model.ChartType
+import com.example.model.CrossoverMode
 import com.example.model.CrosshairMode
 import com.example.model.IndicatorCategory
 import com.example.model.IndicatorConfig
+import com.example.model.IndicatorMaType
+import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
 import com.example.model.ReplayState
 import com.example.ui.components.FilterChipPill
@@ -88,13 +109,14 @@ fun IndicatorsSheet(
     activeIndicators: List<IndicatorConfig>,
     onAddIndicator: (IndicatorType) -> Unit,
     onToggleVisibility: (String) -> Unit,
-    onUpdatePeriod: (String, Int) -> Unit,
+    onUpdateIndicator: (IndicatorConfig) -> Unit,
     onRemoveIndicator: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<IndicatorCategory?>(null) }
+    var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
 
     val filteredTypes = remember(query, selectedCategory) {
         val q = query.trim().lowercase()
@@ -189,7 +211,9 @@ fun IndicatorsSheet(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(YcCard)
                                 .border(1.dp, YcLine, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clickable { editingIndicator = cfg }
+                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+                                .testTag("active_indicator_row_${cfg.id}")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -202,22 +226,30 @@ fun IndicatorsSheet(
                                 Text(cfg.displayLabel(), color = YcInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 Text(if (cfg.type.overlay) "Price overlay" else "Oscillator pane", color = YcMuted, fontSize = 11.sp)
                             }
-                            if (cfg.period > 0) {
-                                TextButton(onClick = { onUpdatePeriod(cfg.id, (cfg.period - 5).coerceAtLeast(2)) }) {
-                                    Text("-5", color = YcAccent, fontSize = 12.sp)
-                                }
-                                TextButton(onClick = { onUpdatePeriod(cfg.id, cfg.period + 5) }) {
-                                    Text("+5", color = YcAccent, fontSize = 12.sp)
-                                }
+                            IconButton(
+                                onClick = { editingIndicator = cfg },
+                                modifier = Modifier.testTag("indicator_settings_${cfg.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Indicator settings",
+                                    tint = YcAccent
+                                )
                             }
-                            IconButton(onClick = { onToggleVisibility(cfg.id) }) {
+                            IconButton(
+                                onClick = { onToggleVisibility(cfg.id) },
+                                modifier = Modifier.testTag("indicator_visibility_${cfg.id}")
+                            ) {
                                 Icon(
                                     imageVector = if (cfg.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                     contentDescription = "Toggle indicator visibility",
                                     tint = if (cfg.visible) YcInk else YcMuted
                                 )
                             }
-                            IconButton(onClick = { onRemoveIndicator(cfg.id) }) {
+                            IconButton(
+                                onClick = { onRemoveIndicator(cfg.id) },
+                                modifier = Modifier.testTag("indicator_remove_${cfg.id}")
+                            ) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Remove indicator", tint = YcNeg)
                             }
                         }
@@ -273,6 +305,450 @@ fun IndicatorsSheet(
                 }
                 item { Spacer(Modifier.height(20.dp)) }
             }
+        }
+    }
+
+    editingIndicator?.let { current ->
+        IndicatorSettingsDialog(
+            config = current,
+            onSave = { updated ->
+                onUpdateIndicator(updated)
+                editingIndicator = null
+            },
+            onRemove = {
+                onRemoveIndicator(current.id)
+                editingIndicator = null
+            },
+            onDismiss = { editingIndicator = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun IndicatorSettingsDialog(
+    config: IndicatorConfig,
+    onSave: (IndicatorConfig) -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val type = config.type
+    val showPeriod1 = type.defaultPeriod > 0 && type != IndicatorType.PSAR
+    val showPeriod2 = type.defaultPeriod2 > 0
+    val showPeriod3 = type.defaultPeriod3 > 0
+    val showMult = type in setOf(
+        IndicatorType.SUPERTREND,
+        IndicatorType.PSAR,
+        IndicatorType.BB,
+        IndicatorType.KELTNER,
+        IndicatorType.ENVELOPE,
+        IndicatorType.BBW
+    )
+    val supportedCrossovers = type.supportedCrossoverModes
+
+    var p1Text by remember(config.id) { mutableStateOf(config.period.toString()) }
+    var p2Text by remember(config.id) { mutableStateOf(config.period2.toString()) }
+    var p3Text by remember(config.id) { mutableStateOf(config.period3.toString()) }
+    var multText by remember(config.id) {
+        mutableStateOf(
+            if (type == IndicatorType.PSAR) String.format(Locale.US, "%.2f", config.mult)
+            else String.format(Locale.US, "%.1f", config.mult)
+        )
+    }
+    var selectedSource by remember(config.id) { mutableStateOf(config.source) }
+    var selectedMaType by remember(config.id) { mutableStateOf(config.maType) }
+    var selectedCrossover by remember(config.id) { mutableStateOf(config.crossoverMode) }
+    var crossPeriodText by remember(config.id) { mutableStateOf(config.crossoverPeriod.toString()) }
+    var crossMaType by remember(config.id) { mutableStateOf(config.crossoverMaType) }
+    var visible by remember(config.id) { mutableStateOf(config.visible) }
+
+    val p1Label = when (type) {
+        IndicatorType.MACD -> "Fast Length"
+        IndicatorType.AO -> "Fast Period"
+        IndicatorType.ICHIMOKU -> "Conversion Line (Tenkan)"
+        IndicatorType.STOCH, IndicatorType.STOCH_RSI -> "%K Length"
+        IndicatorType.UO -> "Short Period"
+        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Fast Length"
+        else -> "Length / Period"
+    }
+    val p2Label = when (type) {
+        IndicatorType.MACD -> "Slow Length"
+        IndicatorType.AO -> "Slow Period"
+        IndicatorType.ICHIMOKU -> "Base Line (Kijun)"
+        IndicatorType.KELTNER -> "ATR Length"
+        IndicatorType.STOCH -> "%D Smoothing"
+        IndicatorType.STOCH_RSI -> "RSI Length"
+        IndicatorType.UO -> "Medium Period"
+        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Medium Length"
+        else -> "Period 2"
+    }
+    val p3Label = when (type) {
+        IndicatorType.MACD -> "Signal Smoothing"
+        IndicatorType.ICHIMOKU -> "Leading Span B"
+        IndicatorType.STOCH_RSI -> "%K Smoothing"
+        IndicatorType.UO -> "Long Period"
+        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Slow Length"
+        else -> "Period 3"
+    }
+    val multLabel = when (type) {
+        IndicatorType.PSAR -> "Acceleration Step"
+        IndicatorType.ENVELOPE -> "Deviation %"
+        IndicatorType.BB, IndicatorType.BBW -> "StdDev Multiplier"
+        else -> "Multiplier"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = YcSurface,
+        titleContentColor = YcInk,
+        textContentColor = YcInk,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(Color(type.primaryColorHex))
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(type.fullName, color = YcInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (type.overlay) "Price overlay · ${type.category.label}" else "Oscillator pane · ${type.category.label}",
+                        color = YcMuted,
+                        fontSize = 11.sp
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        p1Text = type.defaultPeriod.toString()
+                        p2Text = type.defaultPeriod2.toString()
+                        p3Text = type.defaultPeriod3.toString()
+                        multText = if (type == IndicatorType.PSAR) {
+                            String.format(Locale.US, "%.2f", type.defaultMult)
+                        } else {
+                            String.format(Locale.US, "%.1f", type.defaultMult)
+                        }
+                        selectedSource = type.defaultSource()
+                        selectedMaType = IndicatorMaType.EMA
+                        selectedCrossover = CrossoverMode.OFF
+                        crossPeriodText = type.defaultCrossoverPeriod().toString()
+                        crossMaType = type.defaultCrossoverMaType()
+                        visible = true
+                    },
+                    modifier = Modifier.testTag("indicator_settings_reset")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, tint = YcAccent, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reset", color = YcAccent, fontSize = 12.sp)
+                }
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                if (type == IndicatorType.TRIPLE_MA) {
+                    Text("MA METHOD", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IndicatorMaType.entries.forEach { m ->
+                            FilterChipPill(m.label, selectedMaType == m) {
+                                selectedMaType = m
+                            }
+                        }
+                    }
+                }
+
+                if (showPeriod1) {
+                    IntParameterRow(
+                        label = p1Label,
+                        valueText = p1Text,
+                        onValueChange = { p1Text = it },
+                        min = 1,
+                        max = 300,
+                        testTag = "indicator_param_p1"
+                    )
+                }
+                if (showPeriod2) {
+                    IntParameterRow(
+                        label = p2Label,
+                        valueText = p2Text,
+                        onValueChange = { p2Text = it },
+                        min = 1,
+                        max = 300,
+                        testTag = "indicator_param_p2"
+                    )
+                }
+                if (showPeriod3) {
+                    IntParameterRow(
+                        label = p3Label,
+                        valueText = p3Text,
+                        onValueChange = { p3Text = it },
+                        min = 1,
+                        max = 300,
+                        testTag = "indicator_param_p3"
+                    )
+                }
+                if (showMult) {
+                    DoubleParameterRow(
+                        label = multLabel,
+                        valueText = multText,
+                        onValueChange = { multText = it },
+                        step = if (type == IndicatorType.PSAR) 0.01 else 0.5,
+                        min = if (type == IndicatorType.PSAR) 0.005 else 0.1,
+                        max = if (type == IndicatorType.PSAR) 0.2 else 25.0,
+                        decimals = if (type == IndicatorType.PSAR) 2 else 1,
+                        testTag = "indicator_param_mult"
+                    )
+                }
+
+                if (type.supportsSource) {
+                    HorizontalDivider(color = YcLine)
+                    Text("SOURCE", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IndicatorSource.entries.forEach { src ->
+                            FilterChipPill(src.label, selectedSource == src) {
+                                selectedSource = src
+                            }
+                        }
+                    }
+                }
+
+                if (supportedCrossovers.isNotEmpty()) {
+                    HorizontalDivider(color = YcLine)
+                    Text("CROSSOVERS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        supportedCrossovers.forEach { mode ->
+                            val label = when {
+                                mode == CrossoverMode.SIGNAL && type in setOf(
+                                    IndicatorType.RSI, IndicatorType.CCI, IndicatorType.ROC,
+                                    IndicatorType.MOM, IndicatorType.AO, IndicatorType.TRIX,
+                                    IndicatorType.ZSCORE, IndicatorType.CMF
+                                ) -> "Midline Cross"
+                                else -> mode.label
+                            }
+                            FilterChipPill(label, selectedCrossover == mode) {
+                                selectedCrossover = mode
+                            }
+                        }
+                    }
+
+                    if (selectedCrossover == CrossoverMode.MA) {
+                        Text("CROSSOVER MA", color = YcMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            IndicatorMaType.entries.forEach { m ->
+                                FilterChipPill(m.label, crossMaType == m) {
+                                    crossMaType = m
+                                }
+                            }
+                        }
+                        IntParameterRow(
+                            label = "Cross MA Length",
+                            valueText = crossPeriodText,
+                            onValueChange = { crossPeriodText = it },
+                            min = 1,
+                            max = 300,
+                            testTag = "indicator_param_cross_period"
+                        )
+                    }
+                }
+
+                if (!showPeriod1 && !showPeriod2 && !showPeriod3 && !showMult && !type.supportsSource && supportedCrossovers.isEmpty()) {
+                    Text(
+                        text = "This indicator uses automatic bar & session calculations without custom inputs.",
+                        color = YcMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+
+                HorizontalDivider(color = YcLine)
+
+                SettingToggleRow("Visible on chart", visible) { visible = it }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onRemove,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = YcNeg),
+                    modifier = Modifier.testTag("indicator_settings_remove")
+                ) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Remove", fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = {
+                        val p1 = p1Text.toIntOrNull()?.coerceIn(1, 300) ?: config.period
+                        val p2 = p2Text.toIntOrNull()?.coerceIn(1, 300) ?: config.period2
+                        val p3 = p3Text.toIntOrNull()?.coerceIn(1, 300) ?: config.period3
+                        val mult = multText.toDoubleOrNull()?.coerceIn(0.005, 50.0) ?: config.mult
+                        val crossP = crossPeriodText.toIntOrNull()?.coerceIn(1, 300) ?: config.crossoverPeriod
+                        onSave(
+                            config.copy(
+                                period = if (showPeriod1) p1 else config.period,
+                                period2 = if (showPeriod2) p2 else config.period2,
+                                period3 = if (showPeriod3) p3 else config.period3,
+                                mult = if (showMult) mult else config.mult,
+                                visible = visible,
+                                source = if (type.supportsSource) selectedSource else config.source,
+                                crossoverMode = if (supportedCrossovers.isNotEmpty()) selectedCrossover else CrossoverMode.OFF,
+                                crossoverPeriod = crossP,
+                                crossoverMaType = crossMaType,
+                                maType = selectedMaType
+                            )
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = YcAccent, contentColor = Color.White),
+                    modifier = Modifier.testTag("indicator_settings_save")
+                ) {
+                    Text("Apply", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = YcMuted)
+            }
+        }
+    )
+}
+
+@Composable
+private fun IntParameterRow(
+    label: String,
+    valueText: String,
+    onValueChange: (String) -> Unit,
+    min: Int,
+    max: Int,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(YcCard)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(label, color = YcInk, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        IconButton(
+            onClick = {
+                val cur = valueText.toIntOrNull() ?: min
+                onValueChange((cur - 1).coerceIn(min, max).toString())
+            },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(Icons.Default.Remove, contentDescription = "Decrease $label", tint = YcAccent, modifier = Modifier.size(18.dp))
+        }
+        OutlinedTextField(
+            value = valueText,
+            onValueChange = { raw ->
+                val filtered = raw.filter { it.isDigit() }.take(3)
+                onValueChange(filtered)
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = YcAccent,
+                unfocusedBorderColor = YcLine,
+                focusedContainerColor = YcBg,
+                unfocusedContainerColor = YcBg,
+                focusedTextColor = YcInk,
+                unfocusedTextColor = YcInk
+            ),
+            modifier = Modifier
+                .width(68.dp)
+                .testTag(testTag)
+        )
+        IconButton(
+            onClick = {
+                val cur = valueText.toIntOrNull() ?: min
+                onValueChange((cur + 1).coerceIn(min, max).toString())
+            },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(Icons.Default.Add, contentDescription = "Increase $label", tint = YcAccent, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun DoubleParameterRow(
+    label: String,
+    valueText: String,
+    onValueChange: (String) -> Unit,
+    step: Double,
+    min: Double,
+    max: Double,
+    decimals: Int,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(YcCard)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(label, color = YcInk, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+        IconButton(
+            onClick = {
+                val cur = valueText.toDoubleOrNull() ?: min
+                val next = (cur - step).coerceIn(min, max)
+                onValueChange(String.format(Locale.US, "%.${decimals}f", next))
+            },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(Icons.Default.Remove, contentDescription = "Decrease $label", tint = YcAccent, modifier = Modifier.size(18.dp))
+        }
+        OutlinedTextField(
+            value = valueText,
+            onValueChange = { raw ->
+                val filtered = raw.filter { it.isDigit() || it == '.' }.take(5)
+                onValueChange(filtered)
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = YcAccent,
+                unfocusedBorderColor = YcLine,
+                focusedContainerColor = YcBg,
+                unfocusedContainerColor = YcBg,
+                focusedTextColor = YcInk,
+                unfocusedTextColor = YcInk
+            ),
+            modifier = Modifier
+                .width(74.dp)
+                .testTag(testTag)
+        )
+        IconButton(
+            onClick = {
+                val cur = valueText.toDoubleOrNull() ?: min
+                val next = (cur + step).coerceIn(min, max)
+                onValueChange(String.format(Locale.US, "%.${decimals}f", next))
+            },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(Icons.Default.Add, contentDescription = "Increase $label", tint = YcAccent, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -372,6 +848,34 @@ fun BarReplaySheet(
     }
 }
 
+private data class CandleColorPreset(
+    val label: String,
+    val bullHex: Long,
+    val bearHex: Long
+)
+
+private val CANDLE_COLOR_PRESETS = listOf(
+    CandleColorPreset("Classic", 0xFF089981L, 0xFFF23645L),
+    CandleColorPreset("Emerald / Rose", 0xFF00C853L, 0xFFFF1744L),
+    CandleColorPreset("Blue / Pink", 0xFF2962FFL, 0xFFEC407AL),
+    CandleColorPreset("Cyan / Amber", 0xFF26C6DAL, 0xFFF5A524L),
+    CandleColorPreset("Mono", 0xFFE2E8F0L, 0xFF64748BL)
+)
+
+private val CANDLE_SWATCH_PALETTE = listOf(
+    0xFF089981L, // TradingView Teal
+    0xFF00C853L, // Emerald
+    0xFF2962FFL, // Pro Blue
+    0xFF26C6DAL, // Cyan
+    0xFFF23645L, // TradingView Red
+    0xFFFF1744L, // Crimson
+    0xFFF5A524L, // Amber
+    0xFFEC407AL, // Pink
+    0xFFAB47BCL, // Purple
+    0xFFE2E8F0L, // Light Slate
+    0xFF1E293BL  // Charcoal
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChartSettingsSheet(
@@ -391,13 +895,52 @@ fun ChartSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .fillMaxHeight(0.86f)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Chart Settings", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = YcInk, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onUpdateSettings(ChartSettings()) }) {
+                TextButton(onClick = { onUpdateSettings(ChartSettings(themeMode = settings.themeMode)) }) {
                     Text("Reset", color = YcAccent)
+                }
+            }
+
+            // Theme selector (Dark / White)
+            Text("THEME", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AppThemeMode.entries.forEach { mode ->
+                    val selected = settings.themeMode == mode
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) YcAccent else YcCard)
+                            .border(1.dp, if (selected) YcAccent else YcLine, RoundedCornerShape(10.dp))
+                            .clickable { onUpdateSettings(settings.copy(themeMode = mode)) }
+                            .padding(vertical = 10.dp)
+                            .testTag("settings_theme_${mode.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (mode == AppThemeMode.DARK) Icons.Default.DarkMode else Icons.Default.LightMode,
+                            contentDescription = null,
+                            tint = if (selected) Color.White else YcMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "${mode.label} Theme",
+                            color = if (selected) Color.White else YcInk,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
@@ -406,6 +949,81 @@ fun ChartSettingsSheet(
                 ChartType.entries.forEach { ct ->
                     FilterChipPill(ct.label, ct == chartType) { onSelectChartType(ct) }
                 }
+            }
+
+            // Candle Color Editor
+            Text("CANDLE COLOURS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(YcCard)
+                    .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Live mini candle preview + presets
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CandlePreviewBox(
+                        bullColor = Color(settings.bullCandleColorHex),
+                        bearColor = Color(settings.bearCandleColorHex)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Presets", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            CANDLE_COLOR_PRESETS.forEach { preset ->
+                                val active = settings.bullCandleColorHex == preset.bullHex &&
+                                    settings.bearCandleColorHex == preset.bearHex
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) YcAccent.copy(alpha = 0.16f) else YcSurface)
+                                        .border(1.dp, if (active) YcAccent else YcLine, RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onUpdateSettings(
+                                                settings.copy(
+                                                    bullCandleColorHex = preset.bullHex,
+                                                    bearCandleColorHex = preset.bearHex
+                                                )
+                                            )
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(preset.bullHex)))
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(preset.bearHex)))
+                                    Text(preset.label, color = YcInk, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                CandleSwatchRow(
+                    label = "Bullish (Up)",
+                    selectedHex = settings.bullCandleColorHex,
+                    testTagPrefix = "bull_color",
+                    onSelect = { hex ->
+                        onUpdateSettings(settings.copy(bullCandleColorHex = hex))
+                    }
+                )
+
+                CandleSwatchRow(
+                    label = "Bearish (Down)",
+                    selectedHex = settings.bearCandleColorHex,
+                    testTagPrefix = "bear_color",
+                    onSelect = { hex ->
+                        onUpdateSettings(settings.copy(bearCandleColorHex = hex))
+                    }
+                )
             }
 
             Text("CROSSHAIR MODE", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -417,7 +1035,7 @@ fun ChartSettingsSheet(
                 }
             }
 
-            SettingToggleRow("Show left drawing toolbar", settings.showLeftRail) {
+            SettingToggleRow("Show left toolbar (landscape)", settings.showLeftRail) {
                 onUpdateSettings(settings.copy(showLeftRail = it))
             }
             SettingToggleRow("Candle close countdown", settings.showCountdown) {
@@ -439,6 +1057,77 @@ fun ChartSettingsSheet(
 }
 
 @Composable
+private fun CandlePreviewBox(bullColor: Color, bearColor: Color) {
+    val bg = YcBg
+    val line = YcLine
+    Canvas(
+        modifier = Modifier
+            .size(width = 64.dp, height = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(bg)
+            .border(1.dp, line, RoundedCornerShape(8.dp))
+    ) {
+        val w = size.width
+        val h = size.height
+        // Bull candle
+        val bx = w * 0.34f
+        drawLine(bullColor, Offset(bx, h * 0.14f), Offset(bx, h * 0.84f), strokeWidth = 2.2f)
+        drawRect(bullColor, Offset(bx - 6.dp.toPx(), h * 0.28f), Size(12.dp.toPx(), h * 0.42f))
+        // Bear candle
+        val rx = w * 0.68f
+        drawLine(bearColor, Offset(rx, h * 0.18f), Offset(rx, h * 0.88f), strokeWidth = 2.2f)
+        drawRect(bearColor, Offset(rx - 6.dp.toPx(), h * 0.34f), Size(12.dp.toPx(), h * 0.40f))
+    }
+}
+
+@Composable
+private fun CandleSwatchRow(
+    label: String,
+    selectedHex: Long,
+    testTagPrefix: String,
+    onSelect: (Long) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = YcInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            CANDLE_SWATCH_PALETTE.forEach { hex ->
+                val col = Color(hex)
+                val selected = hex == selectedHex
+                val checkTint = if (col.luminance() > 0.5f) Color.Black else Color.White
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(col)
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) YcAccent else YcLine,
+                            shape = CircleShape
+                        )
+                        .clickable { onSelect(hex) }
+                        .testTag("${testTagPrefix}_${hex.toString(16)}")
+                ) {
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected $label color",
+                            tint = checkTint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -452,7 +1141,7 @@ private fun SettingToggleRow(label: String, checked: Boolean, onChange: (Boolean
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = YcBg, checkedTrackColor = YcAccent)
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = YcAccent)
         )
     }
 }
