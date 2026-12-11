@@ -134,11 +134,23 @@ class MarketRepository(
             ?: ExchangeCatalogData.defaultInstruments.find { it.key == key }
     }
 
-    suspend fun fetchCandles(instrument: MarketInstrument, timeframe: Timeframe, limit: Int = 180): CandleResult {
-        return api.fetchCandles(instrument, timeframe, limit)
+    suspend fun fetchCandles(
+        instrument: MarketInstrument,
+        timeframe: Timeframe,
+        limit: Int = 1000,
+        endTimeMs: Long? = null,
+        anchorPrice: Double? = null
+    ): CandleResult {
+        return api.fetchCandles(instrument, timeframe, limit, endTimeMs, anchorPrice)
     }
 
-    suspend fun fetchCandles(instrument: MarketInstrument, timeframe: TimeframeSpec, limit: Int = 180): CandleResult {
-        return api.fetchCandles(instrument, timeframe, limit)
+    suspend fun fetchCandles(
+        instrument: MarketInstrument,
+        timeframe: TimeframeSpec,
+        limit: Int = 1000,
+        endTimeMs: Long? = null,
+        anchorPrice: Double? = null
+    ): CandleResult {
+        return api.fetchCandles(instrument, timeframe, limit, endTimeMs, anchorPrice)
     }
 }

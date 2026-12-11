@@ -134,9 +134,12 @@ fun ChartsScreen(
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     val inst = state.primaryInstrument
-    val dec = inst.decimals ?: ExchangeCatalogData.inferDecimals(inst.price ?: inst.refPrice)
     val lastCandle = state.visibleCandles.lastOrNull()
     val livePrice = lastCandle?.c ?: inst.price ?: inst.refPrice
+    val dec = maxOf(
+        inst.decimals ?: 2,
+        ExchangeCatalogData.inferDecimals(livePrice)
+    ).coerceIn(2, 8)
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state.settings.showCountdown, state.replay.active, state.timeframe.id) {
@@ -204,8 +207,13 @@ fun ChartsScreen(
                     )
                     ChangePercentPill(inst.changePercent)
                 }
+                val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size} bars" else ""
                 Text(
-                    text = if (state.isSimulated) "Simulated feed" else state.statusNote ?: "${inst.source.label} live",
+                    text = if (state.isSimulated) {
+                        "Simulated feed$barCountSuffix"
+                    } else {
+                        (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
+                    },
                     color = if (state.isSimulated) YcAmber else YcPos,
                     fontSize = 9.sp,
                     maxLines = 1
@@ -525,9 +533,11 @@ fun ChartsScreen(
                         onDrawingAdd = { tool, pts, paneIdx ->
                             viewModel.addDrawing(tool, pts, paneIdx)
                         },
+                        onDrawingUpdate = { viewModel.updateDrawing(it) },
                         onDrawingDelete = { viewModel.deleteDrawing(it) },
                         onToggleAutoScale = { viewModel.toggleAutoScale() },
-                        onToggleLogScale = { viewModel.toggleLogScale() }
+                        onToggleLogScale = { viewModel.toggleLogScale() },
+                        onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) }
                     )
 
                     TradingViewToolsDrawer(
@@ -884,9 +894,11 @@ private fun MultiPaneChartGrid(
     onAlertEdit: (PriceAlert) -> Unit,
     onAlertMove: (PriceAlert, Double) -> Unit,
     onDrawingAdd: (DrawingTool, List<com.example.model.ChartPoint>, Int) -> Unit,
+    onDrawingUpdate: (com.example.model.ChartDrawing) -> Unit,
     onDrawingDelete: (String) -> Unit,
     onToggleAutoScale: () -> Unit,
-    onToggleLogScale: () -> Unit
+    onToggleLogScale: () -> Unit,
+    onLoadMoreHistory: (Int) -> Unit
 ) {
     val panes = state.panes
     val preset = state.settings.layoutPreset
@@ -896,7 +908,11 @@ private fun MultiPaneChartGrid(
         val pane = panes.getOrNull(paneIdx) ?: return
         val isActive = paneIdx == state.activePaneIndex
         val multiPane = panes.size > 1
-        val dec = pane.instrument.decimals ?: ExchangeCatalogData.inferDecimals(pane.instrument.price ?: pane.instrument.refPrice)
+        val panePrice = pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
+        val dec = maxOf(
+            pane.instrument.decimals ?: 2,
+            ExchangeCatalogData.inferDecimals(panePrice)
+        ).coerceIn(2, 8)
 
         Column(
             modifier = modifier
@@ -959,9 +975,14 @@ private fun MultiPaneChartGrid(
                     onFocusPane(paneIdx)
                     onDrawingAdd(tool, pts, paneIdx)
                 },
+                onDrawingUpdate = onDrawingUpdate,
                 onDrawingDelete = onDrawingDelete,
                 onToggleAutoScale = if (!multiPane) onToggleAutoScale else null,
                 onToggleLogScale = if (!multiPane) onToggleLogScale else null,
+                chartKey = "${pane.instrument.key}:${pane.timeframe.id}",
+                loadingMoreHistory = pane.loadingMore,
+                hasMoreHistory = pane.hasMoreHistory,
+                onLoadMoreHistory = { onLoadMoreHistory(paneIdx) },
                 compactMode = multiPane,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )

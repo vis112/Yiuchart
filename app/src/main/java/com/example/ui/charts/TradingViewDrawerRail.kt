@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.DrawingCategory
 import com.example.model.DrawingTool
-import com.example.ui.theme.LocalYcColors
 import com.example.ui.theme.YcAccent
 import com.example.ui.theme.YcAmber
 import com.example.ui.theme.YcBg
@@ -368,171 +366,172 @@ fun TradingViewToolsDrawer(
     var selectedTab by remember(activeCategory, visible) {
         mutableStateOf(SimpleToolTab.fromCategory(activeCategory))
     }
-    val scrimColor = LocalYcColors.current.scrim
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(scrimColor)
+                .background(Color.Transparent)
                 .clickable(onClick = onDismiss)
         )
 
         AnimatedVisibility(
             visible = visible,
             enter = slideInHorizontally { -it } + fadeIn(),
-            exit = slideOutHorizontally { -it } + fadeOut()
+            exit = slideOutHorizontally { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 6.dp, bottom = 6.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .widthIn(max = 300.dp)
-                    .fillMaxHeight()
-                    .background(YcSurface)
-                    .border(0.5.dp, YcLine)
+                    .width(188.dp)
+                    .heightIn(max = 248.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(YcSurface.copy(alpha = 0.97f))
+                    .border(1.dp, YcLine, RoundedCornerShape(12.dp))
+                    .clickable(enabled = false) {}
             ) {
-                // Header
+                // 1. Compact Header + Inline Quick Actions
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp)
+                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
                 ) {
                     Text(
                         text = "Tools",
                         color = YcInk,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 11.sp
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (drawingCount > 0) {
-                        Text(
-                            text = "Clear ($drawingCount)",
-                            color = YcNeg,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
+                    Spacer(Modifier.width(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        MiniActionIcon(
+                            active = activeTool == DrawingTool.CROSSHAIR,
+                            activeColor = YcAccent,
+                            onClick = {
+                                onSelectTool(DrawingTool.CROSSHAIR)
+                                onDismiss()
+                            },
+                            testTag = "drawer_crosshair"
+                        ) { tint ->
+                            TradingViewToolGlyph(tool = DrawingTool.CROSSHAIR, tint = tint, size = 13.dp)
+                        }
+                        MiniActionIcon(
+                            active = activeTool == DrawingTool.ERASER,
+                            activeColor = YcNeg,
+                            onClick = {
+                                onSelectTool(DrawingTool.ERASER)
+                                onDismiss()
+                            },
+                            testTag = "drawer_eraser"
+                        ) { tint ->
+                            TradingViewToolGlyph(tool = DrawingTool.ERASER, tint = tint, size = 13.dp)
+                        }
+                        MiniActionIcon(
+                            active = magnetMode,
+                            activeColor = YcAccent,
+                            onClick = onToggleMagnet,
+                            testTag = "drawer_magnet_mode"
+                        ) { tint ->
+                            MagnetGlyph(tint = tint, size = 13.dp)
+                        }
+                        MiniActionIcon(
+                            active = stayInDrawingMode,
+                            activeColor = YcAccent,
+                            onClick = onToggleStayInDrawing,
+                            testTag = "drawer_stay_mode"
+                        ) { tint ->
+                            StayDrawingGlyph(tint = tint, size = 13.dp)
+                        }
+                        MiniActionIcon(
+                            active = drawingsLocked,
+                            activeColor = YcAmber,
+                            onClick = onToggleLock,
+                            testTag = "drawer_lock_mode"
+                        ) { tint ->
+                            Icon(
+                                imageVector = if (drawingsLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = "Lock drawings",
+                                tint = tint,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        MiniActionIcon(
+                            active = drawingsHidden,
+                            activeColor = YcAmber,
+                            onClick = onToggleHide,
+                            testTag = "drawer_hide_mode"
+                        ) { tint ->
+                            Icon(
+                                imageVector = if (drawingsHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Hide drawings",
+                                tint = tint,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        if (drawingCount > 0) {
+                            MiniActionIcon(
+                                active = false,
+                                activeColor = YcNeg,
+                                defaultTint = YcNeg,
+                                onClick = {
                                     onClearAll()
                                     onDismiss()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                .testTag("drawer_clear_all")
-                        )
+                                },
+                                testTag = "drawer_clear_all"
+                            ) { tint ->
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Clear drawings",
+                                    tint = tint,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
                     }
-                    IconButton(
-                        onClick = onDismiss,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDismiss)
                             .testTag("drawer_close")
                     ) {
                         Icon(
                             Icons.Default.Close,
                             contentDescription = "Close tools drawer",
                             tint = YcMuted,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Quick actions strip (keeps Lock / Hide / Eraser / Magnet / Keep Mode reachable in portrait)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    QuickActionPill(
-                        label = "Cursor",
-                        active = activeTool == DrawingTool.CROSSHAIR,
-                        activeColor = YcAccent,
-                        onClick = {
-                            onSelectTool(DrawingTool.CROSSHAIR)
-                            onDismiss()
-                        },
-                        testTag = "drawer_crosshair"
-                    ) { tint ->
-                        TradingViewToolGlyph(tool = DrawingTool.CROSSHAIR, tint = tint, size = 14.dp)
-                    }
-                    QuickActionPill(
-                        label = "Eraser",
-                        active = activeTool == DrawingTool.ERASER,
-                        activeColor = YcNeg,
-                        onClick = {
-                            onSelectTool(DrawingTool.ERASER)
-                            onDismiss()
-                        },
-                        testTag = "drawer_eraser"
-                    ) { tint ->
-                        TradingViewToolGlyph(tool = DrawingTool.ERASER, tint = tint, size = 14.dp)
-                    }
-                    QuickActionPill(
-                        label = "Magnet",
-                        active = magnetMode,
-                        activeColor = YcAccent,
-                        onClick = onToggleMagnet,
-                        testTag = "drawer_magnet_mode"
-                    ) { tint ->
-                        MagnetGlyph(tint = tint, size = 14.dp)
-                    }
-                    QuickActionPill(
-                        label = "Keep",
-                        active = stayInDrawingMode,
-                        activeColor = YcAccent,
-                        onClick = onToggleStayInDrawing,
-                        testTag = "drawer_stay_mode"
-                    ) { tint ->
-                        StayDrawingGlyph(tint = tint, size = 14.dp)
-                    }
-                    QuickActionPill(
-                        label = if (drawingsLocked) "Locked" else "Lock",
-                        active = drawingsLocked,
-                        activeColor = YcAmber,
-                        onClick = onToggleLock,
-                        testTag = "drawer_lock_mode"
-                    ) { tint ->
-                        Icon(
-                            imageVector = if (drawingsLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                    QuickActionPill(
-                        label = if (drawingsHidden) "Hidden" else "Hide",
-                        active = drawingsHidden,
-                        activeColor = YcAmber,
-                        onClick = onToggleHide,
-                        testTag = "drawer_hide_mode"
-                    ) { tint ->
-                        Icon(
-                            imageVector = if (drawingsHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = null,
-                            tint = tint,
                             modifier = Modifier.size(14.dp)
                         )
                     }
                 }
 
-                // Drawing color swatches
+                // 2. Compact Color Dots
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     DRAWING_COLOR_SWATCHES.forEach { hex ->
                         val selectedColor = hex == drawingColorHex
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(19.dp)
                                 .clip(CircleShape)
                                 .border(
-                                    width = if (selectedColor) 1.8.dp else 0.dp,
+                                    width = if (selectedColor) 1.5.dp else 0.dp,
                                     color = if (selectedColor) YcInk else Color.Transparent,
                                     shape = CircleShape
                                 )
@@ -541,52 +540,52 @@ fun TradingViewToolsDrawer(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(12.dp)
                                     .clip(CircleShape)
                                     .background(Color(hex))
-                                    .border(0.8.dp, YcLine, CircleShape)
+                                    .border(0.6.dp, YcLine, CircleShape)
                             )
                         }
                     }
                 }
 
-                // Simple category tabs
+                // 3. Compact Category Chips
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     SimpleToolTab.entries.forEach { tab ->
                         val isSelected = selectedTab == tab
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(if (isSelected) YcAccent.copy(alpha = 0.16f) else YcBg)
                                 .border(
-                                    width = 1.dp,
+                                    width = 0.8.dp,
                                     color = if (isSelected) YcAccent else YcLine,
-                                    shape = RoundedCornerShape(8.dp)
+                                    shape = RoundedCornerShape(6.dp)
                                 )
                                 .clickable { selectedTab = tab }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
                                 .testTag("drawer_tab_${tab.name.lowercase()}")
                         ) {
                             Text(
                                 text = tab.label,
                                 color = if (isSelected) YcAccent else YcMuted,
-                                fontSize = 11.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
                     }
                 }
 
-                HorizontalDivider(color = YcLine, thickness = 0.6.dp)
+                HorizontalDivider(color = YcLine, thickness = 0.5.dp)
 
-                // Clean 2-column tool grid
+                // 4. Compact 2-column tool grid
                 val toolsForTab = remember(selectedTab) {
                     when (selectedTab) {
                         SimpleToolTab.POPULAR -> POPULAR_TOOLS
@@ -601,44 +600,44 @@ fun TradingViewToolsDrawer(
 
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
+                        .heightIn(max = 152.dp)
                 ) {
                     items(toolsForTab, key = { it.id }) { tool ->
                         val isSelected = tool == activeTool
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .heightIn(min = 30.dp)
+                                .clip(RoundedCornerShape(7.dp))
                                 .background(if (isSelected) YcAccent.copy(alpha = 0.16f) else YcBg)
                                 .border(
-                                    width = 1.dp,
+                                    width = 0.8.dp,
                                     color = if (isSelected) YcAccent else YcLine,
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(7.dp)
                                 )
                                 .clickable {
                                     onSelectTool(tool)
                                     onDismiss()
                                 }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .padding(horizontal = 6.dp, vertical = 5.dp)
                                 .testTag("drawing_tool_${tool.id}")
                         ) {
                             TradingViewToolGlyph(
                                 tool = tool,
                                 tint = if (isSelected) YcAccent else YcInk,
-                                size = 18.dp
+                                size = 13.dp
                             )
                             Text(
                                 text = tool.label,
                                 color = if (isSelected) YcAccent else YcInk,
-                                fontSize = 12.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -653,34 +652,26 @@ fun TradingViewToolsDrawer(
 }
 
 @Composable
-private fun QuickActionPill(
-    label: String,
+private fun MiniActionIcon(
     active: Boolean,
     activeColor: Color,
+    defaultTint: Color = Color.Unspecified,
     onClick: () -> Unit,
     testTag: String,
     iconContent: @Composable (Color) -> Unit
 ) {
-    val tint = if (active) activeColor else YcMuted
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    val resolvedDefault = if (defaultTint != Color.Unspecified) defaultTint else YcMuted
+    val tint = if (active) activeColor else resolvedDefault
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) activeColor.copy(alpha = 0.16f) else YcBg)
-            .border(1.dp, if (active) activeColor else YcLine, RoundedCornerShape(8.dp))
+            .size(24.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (active) activeColor.copy(alpha = 0.18f) else YcBg)
+            .border(0.8.dp, if (active) activeColor else YcLine, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 6.dp)
             .testTag(testTag)
     ) {
         iconContent(tint)
-        Text(
-            text = label,
-            color = if (active) YcInk else YcMuted,
-            fontSize = 11.sp,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            maxLines = 1
-        )
     }
 }

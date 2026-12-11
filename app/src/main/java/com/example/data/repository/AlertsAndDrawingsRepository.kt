@@ -223,7 +223,8 @@ class AlertsAndDrawingsRepository(
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
-                    add(ChartPoint(o.getDouble("x").toFloat(), o.getDouble("p")))
+                    val tVal = if (o.has("t") && !o.isNull("t")) o.optLong("t", -1L).takeIf { it > 0L } else null
+                    add(ChartPoint(o.getDouble("x").toFloat(), o.getDouble("p"), tVal))
                 }
             }
         } catch (_: Exception) {
@@ -245,6 +246,9 @@ class AlertsAndDrawingsRepository(
             arr.put(JSONObject().apply {
                 put("x", pt.barIndex.toDouble())
                 put("p", pt.price)
+                if (pt.timeMs != null && pt.timeMs > 0L) {
+                    put("t", pt.timeMs)
+                }
             })
         }
         return ChartDrawingEntity(

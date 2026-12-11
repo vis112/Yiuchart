@@ -372,11 +372,11 @@ object ExchangeCatalogData {
         if (price == null || !price.isFinite()) return 2
         val a = abs(price)
         return when {
-            a >= 1000.0 -> 2
             a >= 100.0 -> 2
             a >= 1.0 -> 4
             a >= 0.01 -> 5
-            else -> 6
+            a >= 0.0005 -> 6
+            else -> 8
         }
     }
 

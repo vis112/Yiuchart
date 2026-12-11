@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.UUID
 
 data class ChartPaneUiState(
@@ -60,6 +61,8 @@ data class ChartPaneUiState(
     val alerts: List<PriceAlert> = emptyList(),
     val isSimulated: Boolean = false,
     val loading: Boolean = false,
+    val loadingMore: Boolean = false,
+    val hasMoreHistory: Boolean = true,
     val statusNote: String? = null
 )
 
@@ -127,7 +130,17 @@ private data class PaneCandleData(
     val candles: List<Candle> = emptyList(),
     val isSimulated: Boolean = false,
     val loading: Boolean = false,
+    val loadingMore: Boolean = false,
+    val hasMoreHistory: Boolean = true,
     val note: String? = null
+)
+
+private data class IndicatorCacheKey(
+    val firstT: Long,
+    val lastT: Long,
+    val lastC: Double,
+    val size: Int,
+    val indicators: List<IndicatorConfig>
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -145,6 +158,9 @@ class ChartsViewModel(
 
     private var replayJob: Job? = null
     private var pollJob: Job? = null
+    private var historyLoadGeneration = 0L
+    private val paneSignatures = ConcurrentHashMap<Int, String>()
+    private val indicatorCache = ConcurrentHashMap<Int, Pair<IndicatorCacheKey, List<ComputedIndicator>>>()
 
     val feeds: StateFlow<Map<String, FeedState>> = marketRepo.feeds
     val allInstruments: StateFlow<Map<String, MarketInstrument>> = marketRepo.instruments
@@ -198,11 +214,12 @@ class ChartsViewModel(
             } else {
                 data.candles
             }
-            val computed = if (isAct || paneCount <= 2) {
-                prefs.indicators.map { IndicatorEngine.compute(visCandles, it) }
+            val targetInds = if (isAct || paneCount <= 2) {
+                prefs.indicators
             } else {
-                prefs.indicators.filter { it.type.overlay }.map { IndicatorEngine.compute(visCandles, it) }
+                prefs.indicators.filter { it.type.overlay }
             }
+            val computed = computeMemoizedIndicators(idx, visCandles, targetInds)
             val overlays = computed.filter { it.config.type.overlay }
             val oscillators = if (isAct) computed.filter { !it.config.type.overlay } else emptyList()
             val symAlerts = allAlerts.filter { it.instrumentKey == inst.key }
@@ -220,6 +237,8 @@ class ChartsViewModel(
                 alerts = symAlerts,
                 isSimulated = data.isSimulated,
                 loading = data.loading,
+                loadingMore = data.loadingMore,
+                hasMoreHistory = data.hasMoreHistory,
                 statusNote = data.note
             )
         }
@@ -266,13 +285,47 @@ class ChartsViewModel(
         }
     }
 
+    private fun computeMemoizedIndicators(
+        paneIdx: Int,
+        candles: List<Candle>,
+        indicators: List<IndicatorConfig>
+    ): List<ComputedIndicator> {
+        if (indicators.isEmpty() || candles.isEmpty()) return emptyList()
+        val first = candles.first()
+        val last = candles.last()
+        val key = IndicatorCacheKey(
+            firstT = first.t,
+            lastT = last.t,
+            lastC = last.c,
+            size = candles.size,
+            indicators = indicators
+        )
+        val cached = indicatorCache[paneIdx]
+        if (cached != null && cached.first == key) {
+            return cached.second
+        }
+        val computed = indicators.map { IndicatorEngine.compute(candles, it) }
+        indicatorCache[paneIdx] = key to computed
+        return computed
+    }
+
     private suspend fun loadAllPanes(sig: PaneLoadSignature) {
         _replay.value = ReplayState()
         replayJob?.cancel()
+        val gen = ++historyLoadGeneration
+        for (i in 0 until sig.paneCount) {
+            val k = sig.keys.getOrElse(i) { "binance:spot:BTCUSDT" }
+            val tf = sig.tfs.getOrElse(i) { "1h" }
+            paneSignatures[i] = "$k|$tf"
+        }
         _paneCandles.update { cur ->
             val next = cur.toMutableMap()
             for (i in 0 until sig.paneCount) {
-                next[i] = (next[i] ?: PaneCandleData()).copy(loading = true)
+                next[i] = (next[i] ?: PaneCandleData()).copy(
+                    loading = true,
+                    loadingMore = false,
+                    hasMoreHistory = true
+                )
             }
             next
         }
@@ -284,23 +337,85 @@ class ChartsViewModel(
                     val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
                     val fallbackIdx = idx.coerceAtMost(ExchangeCatalogData.defaultInstruments.lastIndex)
                     val inst = marketRepo.getInstrument(key) ?: ExchangeCatalogData.defaultInstruments[fallbackIdx]
-                    val limit = if (sig.paneCount == 1) 200 else 150
+                    val limit = if (sig.paneCount == 1) 1500 else 600
                     val res = marketRepo.fetchCandles(inst, tf, limit)
                     res.candles.lastOrNull()?.c?.let { alertsDrawingsRepo.evaluateTick(inst.key, it) }
                     idx to PaneCandleData(
                         candles = res.candles,
                         isSimulated = res.isSimulated,
                         loading = false,
+                        loadingMore = false,
+                        hasMoreHistory = res.candles.size >= 40,
                         note = res.note
                     )
                 }
             }.awaitAll()
         }
 
+        if (gen != historyLoadGeneration) return
         _paneCandles.update { cur ->
             val next = cur.toMutableMap()
             results.forEach { (idx, data) -> next[idx] = data }
             next
+        }
+    }
+
+    fun loadOlderHistory(paneIndex: Int) {
+        val currentMap = _paneCandles.value
+        val cur = currentMap[paneIndex] ?: return
+        if (cur.loading || cur.loadingMore || !cur.hasMoreHistory || _replay.value.active) return
+        if (cur.candles.size >= 10_000) {
+            _paneCandles.update { m ->
+                val p = m[paneIndex] ?: return@update m
+                m + (paneIndex to p.copy(hasMoreHistory = false, loadingMore = false))
+            }
+            return
+        }
+        val earliest = cur.candles.firstOrNull() ?: return
+        val paneState = uiState.value.panes.getOrNull(paneIndex) ?: return
+        val inst = paneState.instrument
+        val tf = paneState.timeframe
+        val capturedGen = historyLoadGeneration
+        val capturedSig = paneSignatures[paneIndex] ?: "${inst.key}|${tf.id}"
+
+        _paneCandles.update { m ->
+            val p = m[paneIndex] ?: return@update m
+            m + (paneIndex to p.copy(loadingMore = true))
+        }
+
+        viewModelScope.launch {
+            val res = marketRepo.fetchCandles(
+                instrument = inst,
+                timeframe = tf,
+                limit = 1000,
+                endTimeMs = earliest.t,
+                anchorPrice = earliest.o
+            )
+            if (capturedGen != historyLoadGeneration || paneSignatures[paneIndex] != capturedSig) {
+                return@launch
+            }
+            var addedCount = 0
+            _paneCandles.update { m ->
+                val latestPane = m[paneIndex] ?: return@update m
+                val currentEarliestT = latestPane.candles.firstOrNull()?.t ?: earliest.t
+                val older = res.candles.filter { it.t < currentEarliestT }
+                if (older.isEmpty()) {
+                    m + (paneIndex to latestPane.copy(loadingMore = false, hasMoreHistory = false))
+                } else {
+                    val combined = (older + latestPane.candles)
+                        .distinctBy { it.t }
+                        .sortedBy { it.t }
+                    addedCount = (combined.size - latestPane.candles.size).coerceAtLeast(0)
+                    m + (paneIndex to latestPane.copy(
+                        candles = combined,
+                        loadingMore = false,
+                        hasMoreHistory = addedCount > 0 && combined.size < 10_000
+                    ))
+                }
+            }
+            if (addedCount > 0 && paneIndex == _activePaneIndex.value) {
+                _hoveredBar.update { idx -> idx?.plus(addedCount) }
+            }
         }
     }
 
@@ -314,17 +429,38 @@ class ChartsViewModel(
                     val key = sig.keys.getOrElse(idx) { continue }
                     val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
                     val inst = marketRepo.getInstrument(key) ?: continue
-                    val limit = if (sig.paneCount == 1) 200 else 150
-                    val res = marketRepo.fetchCandles(inst, tf, limit)
+                    val res = marketRepo.fetchCandles(inst, tf, limit = 100)
                     if (!res.isSimulated && res.candles.isNotEmpty()) {
                         _paneCandles.update { cur ->
-                            cur + (idx to PaneCandleData(candles = res.candles, isSimulated = false, loading = false, note = res.note))
+                            val existing = cur[idx]
+                            val merged = if (existing == null || existing.candles.isEmpty()) {
+                                res.candles
+                            } else {
+                                mergeRecentCandles(existing.candles, res.candles)
+                            }
+                            cur + (idx to PaneCandleData(
+                                candles = merged,
+                                isSimulated = false,
+                                loading = false,
+                                loadingMore = existing?.loadingMore ?: false,
+                                hasMoreHistory = existing?.hasMoreHistory ?: true,
+                                note = res.note ?: existing?.note
+                            ))
                         }
                         alertsDrawingsRepo.evaluateTick(inst.key, res.candles.last().c)
                     }
                 }
             }
         }
+    }
+
+    private fun mergeRecentCandles(existing: List<Candle>, recent: List<Candle>): List<Candle> {
+        if (existing.isEmpty()) return recent
+        if (recent.isEmpty()) return existing
+        val cutoff = recent.first().t
+        val prefix = existing.filter { it.t < cutoff }
+        val combined = (prefix + recent).distinctBy { it.t }.sortedBy { it.t }
+        return if (combined.size > 10_000) combined.takeLast(10_000) else combined
     }
 
     fun setActivePane(index: Int) {
@@ -523,6 +659,11 @@ class ChartsViewModel(
         if (!uiState.value.settings.stayInDrawingMode && !tool.isFreehand) {
             _activeTool.value = DrawingTool.CROSSHAIR
         }
+    }
+
+    fun updateDrawing(drawing: ChartDrawing) {
+        if (uiState.value.settings.drawingsLocked) return
+        viewModelScope.launch { alertsDrawingsRepo.saveDrawing(drawing) }
     }
 
     fun deleteDrawing(id: String) {

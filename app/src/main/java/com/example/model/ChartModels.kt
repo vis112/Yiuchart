@@ -309,7 +309,8 @@ enum class DrawingTool(
 
 data class ChartPoint(
     val barIndex: Float,
-    val price: Double
+    val price: Double,
+    val timeMs: Long? = null
 )
 
 data class ChartDrawing(
