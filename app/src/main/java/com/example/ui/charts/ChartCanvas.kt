@@ -1,10 +1,20 @@
 package com.example.ui.charts
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,16 +31,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -62,6 +76,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -70,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.network.ExchangeCatalogData
 import com.example.model.Candle
 import com.example.model.ChartDrawing
@@ -212,6 +230,8 @@ fun ChartCanvas(
     var oscManualRanges by remember { mutableStateOf<Map<String, Pair<Double, Double>>>(emptyMap()) }
     val oscBadgeBounds = remember { mutableMapOf<String, Pair<Float, Float>>() }
     var prevFirstCandleT by remember { mutableLongStateOf(0L) }
+    var prevLastCandleT by remember { mutableLongStateOf(0L) }
+    var prevCandleCount by remember { mutableIntStateOf(0) }
     var activeResetKey by remember { mutableStateOf(chartKey) }
 
     val effectiveDrawings = remember(resolvedDrawings, activeEditDrawing) {
@@ -247,6 +267,8 @@ fun ChartCanvas(
             selectedDrawingId = null
             activeEditDrawing = null
             prevFirstCandleT = 0L
+            prevLastCandleT = 0L
+            prevCandleCount = 0
         }
     }
 
@@ -259,6 +281,8 @@ fun ChartCanvas(
 
     LaunchedEffect(displayCandles) {
         val newFirst = displayCandles.firstOrNull()?.t ?: 0L
+        val newLast = displayCandles.lastOrNull()?.t ?: 0L
+        val newCount = displayCandles.size
         if (prevFirstCandleT != 0L && newFirst != 0L && newFirst < prevFirstCandleT) {
             val added = displayCandles.indexOfFirst { it.t == prevFirstCandleT }
             if (added > 0) {
@@ -267,8 +291,21 @@ fun ChartCanvas(
                     draftPoints = draftPoints.map { it.copy(barIndex = it.barIndex + added) }
                 }
             }
+        } else if (
+            prevFirstCandleT != 0L &&
+            newFirst == prevFirstCandleT &&
+            newLast > prevLastCandleT &&
+            prevCandleCount > 0 &&
+            newCount > prevCandleCount &&
+            rightOffsetBars <= -0.8f
+        ) {
+            // Keep historical viewport anchored when new live candles append off-screen to the right
+            val appended = newCount - prevCandleCount
+            rightOffsetBars = (rightOffsetBars - appended).coerceIn(-newCount + 4f, 60f)
         }
         prevFirstCandleT = newFirst
+        prevLastCandleT = newLast
+        prevCandleCount = newCount
     }
 
     LaunchedEffect(Unit) {
@@ -430,21 +467,15 @@ fun ChartCanvas(
                     fun currentAxisW(): Float = latestAxisWidthDp.toPx()
                     fun currentPlotW(): Float = (size.width - currentAxisW()).coerceAtLeast(80f)
 
-                    fun currentOscHeights(activeOsc: List<ComputedIndicator>): List<Float> {
-                        if (activeOsc.isEmpty()) return emptyList()
-                        val minMainH = 68.dp.toPx()
-                        val minPaneH = 38.dp.toPx()
-                        val availOscTotal = (totalH - timeH - minMainH).coerceAtLeast(minPaneH * activeOsc.size)
-                        val raw = activeOsc.map { osc ->
-                            val r = (livePaneRatios[osc.config.id] ?: osc.config.paneHeightRatio).coerceIn(0.08f, 0.72f)
-                            (totalH * r).coerceAtLeast(minPaneH)
-                        }
-                        val sum = raw.sum()
-                        return if (sum > availOscTotal && sum > 0f) {
-                            val scale = availOscTotal / sum
-                            raw.map { (it * scale).coerceAtLeast(minPaneH) }
-                        } else raw
-                    }
+                    fun currentOscHeights(activeOsc: List<ComputedIndicator>): List<Float> =
+                        computeOscPaneHeightsPx(
+                            totalH = totalH,
+                            timeH = timeH,
+                            activeOsc = activeOsc,
+                            livePaneRatios = livePaneRatios,
+                            minMainH = 68.dp.toPx(),
+                            minPaneH = 38.dp.toPx()
+                        )
 
                     fun currentMainH(): Float {
                         val activeOsc = latestOscillators.filter { it.config.visible }
@@ -1284,20 +1315,14 @@ fun ChartCanvas(
             val plotW = (size.width - axisW).coerceAtLeast(80f)
             val totalH = size.height
             val activeOsc = oscillators.filter { it.config.visible }
-            val oscHeights = if (activeOsc.isNotEmpty()) {
-                val minMainH = 68.dp.toPx()
-                val minPaneH = 38.dp.toPx()
-                val availOscTotal = (totalH - timeH - minMainH).coerceAtLeast(minPaneH * activeOsc.size)
-                val raw = activeOsc.map { osc ->
-                    val r = (livePaneRatios[osc.config.id] ?: osc.config.paneHeightRatio).coerceIn(0.08f, 0.72f)
-                    (totalH * r).coerceAtLeast(minPaneH)
-                }
-                val sum = raw.sum()
-                if (sum > availOscTotal && sum > 0f) {
-                    val scale = availOscTotal / sum
-                    raw.map { (it * scale).coerceAtLeast(minPaneH) }
-                } else raw
-            } else emptyList()
+            val oscHeights = computeOscPaneHeightsPx(
+                totalH = totalH,
+                timeH = timeH,
+                activeOsc = activeOsc,
+                livePaneRatios = livePaneRatios,
+                minMainH = 68.dp.toPx(),
+                minPaneH = 38.dp.toPx()
+            )
             val oscCount = activeOsc.size
             val mainH = (totalH - timeH - oscHeights.sum()).coerceAtLeast(68.dp.toPx())
 
@@ -2272,6 +2297,70 @@ fun ChartCanvas(
             }
         }
 
+        // Bottom-right Go to Live floating button (shown when scrolled away from latest candle)
+        val hasCandles = displayCandles.isNotEmpty()
+        val showGoToLive by remember(replayMode, hasCandles) {
+            derivedStateOf {
+                hasCandles && !replayMode && (
+                    rightOffsetBars <= -0.8f ||
+                        (plotWidthPx > 0f && rightOffsetBars > 8f && rightOffsetBars * barSpacing > plotWidthPx * 0.92f)
+                    )
+            }
+        }
+        val bottomAboveAxisDp = remember(
+            containerHeightPx,
+            oscillators,
+            livePaneRatios,
+            compactMode,
+            density.density
+        ) {
+            val timeHDp = if (compactMode) 18.dp else 24.dp
+            val activeOsc = oscillators.filter { it.config.visible }
+            if (activeOsc.isEmpty() || containerHeightPx <= 0f) {
+                timeHDp
+            } else {
+                val timeHPx = with(density) { timeHDp.toPx() }
+                val oscSumPx = computeOscPaneHeightsPx(
+                    totalH = containerHeightPx,
+                    timeH = timeHPx,
+                    activeOsc = activeOsc,
+                    livePaneRatios = livePaneRatios,
+                    minMainH = with(density) { 68.dp.toPx() },
+                    minPaneH = with(density) { 38.dp.toPx() }
+                ).sum()
+                timeHDp + with(density) { oscSumPx.toDp() }
+            }
+        }
+        AnimatedVisibility(
+            visible = showGoToLive,
+            enter = fadeIn(animationSpec = tween(180)) + scaleIn(
+                initialScale = 0.88f,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.9f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = axisWidthDp + (if (compactMode) 6.dp else 10.dp),
+                    bottom = bottomAboveAxisDp + (if (compactMode) 2.dp else 4.dp)
+                )
+        ) {
+            GoToLiveFloatingButton(
+                compactMode = compactMode,
+                palette = palette,
+                onClick = {
+                    rightOffsetBars = 1f
+                    manualPriceLo = null
+                    manualPriceHi = null
+                    if (xhOn) {
+                        xhOn = false
+                        xhPos = null
+                        onCrosshairBarChanged(null)
+                    }
+                }
+            )
+        }
+
         // Bottom-right quick Log / Auto pills (TradingView style)
         val isAutoFitted = settings.autoScale && manualPriceLo == null && manualPriceHi == null
         if (!compactMode && (onToggleLogScale != null || onToggleAutoScale != null)) {
@@ -2432,6 +2521,83 @@ private fun resolvePointBarIndex(pt: ChartPoint, candles: List<Candle>, tfMs: Lo
     val span = (candles[right].t - candles[left].t).coerceAtLeast(1L)
     val frac = ((tMs - candles[left].t).toFloat() / span.toFloat()).coerceIn(0f, 1f)
     return left.toFloat() + frac
+}
+
+private fun computeOscPaneHeightsPx(
+    totalH: Float,
+    timeH: Float,
+    activeOsc: List<ComputedIndicator>,
+    livePaneRatios: Map<String, Float>,
+    minMainH: Float,
+    minPaneH: Float
+): List<Float> {
+    if (activeOsc.isEmpty()) return emptyList()
+    val availOscTotal = (totalH - timeH - minMainH).coerceAtLeast(minPaneH * activeOsc.size)
+    val raw = activeOsc.map { osc ->
+        val r = (livePaneRatios[osc.config.id] ?: osc.config.paneHeightRatio).coerceIn(0.08f, 0.72f)
+        (totalH * r).coerceAtLeast(minPaneH)
+    }
+    val sum = raw.sum()
+    return if (sum > availOscTotal && sum > 0f) {
+        val scale = availOscTotal / sum
+        raw.map { (it * scale).coerceAtLeast(minPaneH) }
+    } else {
+        raw
+    }
+}
+
+@Composable
+private fun GoToLiveFloatingButton(
+    compactMode: Boolean,
+    palette: YouChartColors,
+    onClick: () -> Unit
+) {
+    val a11yDesc = stringResource(R.string.chart_go_to_live_cd)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillSize = if (compactMode) 28.dp else 32.dp
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) { contentDescription = a11yDesc }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .testTag("chart_go_to_live_button")
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = palette.overlayTagBg,
+            shadowElevation = 4.dp
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(pillSize)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        onClick = onClick
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = palette.line,
+                        shape = CircleShape
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardDoubleArrowRight,
+                    contentDescription = null,
+                    tint = YcInk,
+                    modifier = Modifier.size(if (compactMode) 16.dp else 18.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable

@@ -28,6 +28,26 @@ object ExchangeCatalogData {
             summary = "BingX public spot & perpetual swap tickers and klines."
         ),
         ExchangeDescriptor(
+            exchange = ExchangeId.BITGET,
+            products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
+            summary = "Bitget v2 public spot & USDT-Futures perpetual tickers and klines."
+        ),
+        ExchangeDescriptor(
+            exchange = ExchangeId.UPBIT,
+            products = listOf(ProductType.SPOT),
+            summary = "Upbit public KRW/BTC/USDT spot tickers and historical candles."
+        ),
+        ExchangeDescriptor(
+            exchange = ExchangeId.OKX,
+            products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
+            summary = "OKX v5 public tickers & candles (spot, swaps)."
+        ),
+        ExchangeDescriptor(
+            exchange = ExchangeId.KUCOIN,
+            products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
+            summary = "KuCoin public spot & futures perpetual tickers and historical klines."
+        ),
+        ExchangeDescriptor(
             exchange = ExchangeId.COINDCX,
             products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
             summary = "CoinDCX public INR/USDT spot tickers and USDT-M futures."
@@ -39,13 +59,13 @@ object ExchangeCatalogData {
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.ZEBPAY,
-            products = listOf(ProductType.SPOT),
-            summary = "ZebPay public INR/USDT spot tickers."
+            products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
+            summary = "ZebPay public INR/USDT spot tickers and futures perpetuals."
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.COINSWITCH,
-            products = listOf(ProductType.SPOT),
-            summary = "CoinSwitch India INR/USDT spot crypto markets."
+            products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
+            summary = "CoinSwitch India INR/USDT spot & perpetual futures crypto markets."
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.WAZIRX,
@@ -53,14 +73,19 @@ object ExchangeCatalogData {
             summary = "WazirX public 24h INR/USDT spot tickers & klines."
         ),
         ExchangeDescriptor(
-            exchange = ExchangeId.OKX,
-            products = listOf(ProductType.SPOT, ProductType.PERPETUAL),
-            summary = "OKX v5 public tickers & candles (spot, swaps)."
+            exchange = ExchangeId.MUDREX,
+            products = listOf(ProductType.PERPETUAL),
+            summary = "Mudrex perpetual futures public klines and live prices."
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.COINBASE,
             products = listOf(ProductType.SPOT),
             summary = "Coinbase Exchange public product tickers & OHLCV candles."
+        ),
+        ExchangeDescriptor(
+            exchange = ExchangeId.COINMARKETCAP,
+            products = listOf(ProductType.SPOT),
+            summary = "CoinMarketCap global crypto listings & market rankings."
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.YAHOO,
@@ -74,8 +99,8 @@ object ExchangeCatalogData {
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.COINGECKO,
-            products = listOf(ProductType.DOMINANCE),
-            summary = "CoinGecko global crypto market cap dominance (.D indices)."
+            products = listOf(ProductType.SPOT, ProductType.DOMINANCE),
+            summary = "CoinGecko spot crypto market rankings, OHLC & .D dominance indices."
         )
     )
 
@@ -91,6 +116,14 @@ object ExchangeCatalogData {
         FeedDefinition("bingx:spot", ExchangeId.BINGX, ProductType.SPOT, MarketCategory.CRYPTO, "BingX Spot", "open-api.bingx.com /openApi/spot/v1/ticker/24hr", 25_000L),
         FeedDefinition("bingx:perpetual", ExchangeId.BINGX, ProductType.PERPETUAL, MarketCategory.CRYPTO, "BingX Perp Swap", "open-api.bingx.com /openApi/swap/v2/quote/ticker", 25_000L),
 
+        FeedDefinition("bitget:spot", ExchangeId.BITGET, ProductType.SPOT, MarketCategory.CRYPTO, "Bitget Spot", "api.bitget.com /api/v2/spot/market/tickers", 20_000L),
+        FeedDefinition("bitget:perpetual", ExchangeId.BITGET, ProductType.PERPETUAL, MarketCategory.CRYPTO, "Bitget USDT-M Perp", "api.bitget.com /api/v2/mix/market/tickers?productType=USDT-FUTURES", 20_000L),
+
+        FeedDefinition("upbit:spot", ExchangeId.UPBIT, ProductType.SPOT, MarketCategory.CRYPTO, "Upbit Spot", "api.upbit.com /v1/ticker/all", 25_000L),
+
+        FeedDefinition("kucoin:spot", ExchangeId.KUCOIN, ProductType.SPOT, MarketCategory.CRYPTO, "KuCoin Spot", "api.kucoin.com /api/v1/market/allTickers", 20_000L),
+        FeedDefinition("kucoin:perpetual", ExchangeId.KUCOIN, ProductType.PERPETUAL, MarketCategory.CRYPTO, "KuCoin Futures Perp", "api-futures.kucoin.com /api/v1/contracts/active", 20_000L),
+
         FeedDefinition("coindcx:spot", ExchangeId.COINDCX, ProductType.SPOT, MarketCategory.CRYPTO, "CoinDCX Spot", "api.coindcx.com /exchange/ticker", 25_000L),
         FeedDefinition("coindcx:perpetual", ExchangeId.COINDCX, ProductType.PERPETUAL, MarketCategory.CRYPTO, "CoinDCX Futures Perp", "public.coindcx.com /market_data/v3/current_prices/futures/rt", 25_000L),
 
@@ -99,12 +132,17 @@ object ExchangeCatalogData {
         FeedDefinition("delta:spot", ExchangeId.DELTA, ProductType.SPOT, MarketCategory.CRYPTO, "Delta India Spot", "api.india.delta.exchange /v2/tickers?contract_types=spot", 30_000L),
 
         FeedDefinition("zebpay:spot", ExchangeId.ZEBPAY, ProductType.SPOT, MarketCategory.CRYPTO, "ZebPay Spot", "sapi.zebpay.com /api/v2/market/allTickers", 25_000L),
-        FeedDefinition("coinswitch:spot", ExchangeId.COINSWITCH, ProductType.SPOT, MarketCategory.CRYPTO, "CoinSwitch Spot", "coinswitch.co /api/v2/exchange/tickers", 30_000L),
+        FeedDefinition("zebpay:perpetual", ExchangeId.ZEBPAY, ProductType.PERPETUAL, MarketCategory.CRYPTO, "ZebPay Futures Perp", "futuresbe.zebpay.com /api/v1/market/markets", 30_000L),
+        FeedDefinition("coinswitch:spot", ExchangeId.COINSWITCH, ProductType.SPOT, MarketCategory.CRYPTO, "CoinSwitch Spot", "coinswitch.co /trade/api/v2/24hr/all-pairs/ticker", 30_000L),
+        FeedDefinition("coinswitch:perpetual", ExchangeId.COINSWITCH, ProductType.PERPETUAL, MarketCategory.CRYPTO, "CoinSwitch Futures Perp", "coinswitch.co /trade/api/v2/futures/all-pairs/ticker", 30_000L),
         FeedDefinition("wazirx:spot", ExchangeId.WAZIRX, ProductType.SPOT, MarketCategory.CRYPTO, "WazirX Spot", "api.wazirx.com /sapi/v1/tickers/24hr", 25_000L),
+        FeedDefinition("mudrex:perpetual", ExchangeId.MUDREX, ProductType.PERPETUAL, MarketCategory.CRYPTO, "Mudrex Futures Perp", "trade.mudrex.com /fapi/v1/price/kline", 25_000L),
 
         FeedDefinition("okx:spot", ExchangeId.OKX, ProductType.SPOT, MarketCategory.CRYPTO, "OKX Spot", "www.okx.com /api/v5/market/tickers?instType=SPOT", 20_000L),
         FeedDefinition("okx:perpetual", ExchangeId.OKX, ProductType.PERPETUAL, MarketCategory.CRYPTO, "OKX Swap Perp", "www.okx.com /api/v5/market/tickers?instType=SWAP", 20_000L),
         FeedDefinition("coinbase:spot", ExchangeId.COINBASE, ProductType.SPOT, MarketCategory.CRYPTO, "Coinbase Spot", "api.exchange.coinbase.com /products", 45_000L),
+        FeedDefinition("coinmarketcap:spot", ExchangeId.COINMARKETCAP, ProductType.SPOT, MarketCategory.CRYPTO, "CoinMarketCap Listings", "pro-api.coinmarketcap.com /public-api/v3/cryptocurrency/listings/latest", 60_000L),
+        FeedDefinition("coingecko:spot", ExchangeId.COINGECKO, ProductType.SPOT, MarketCategory.CRYPTO, "CoinGecko Spot Markets", "api.coingecko.com /api/v3/coins/markets", 60_000L),
         FeedDefinition("coingecko:dominance", ExchangeId.COINGECKO, ProductType.DOMINANCE, MarketCategory.CRYPTO, "CoinGecko Dominance", "api.coingecko.com /api/v3/global", 120_000L),
 
         FeedDefinition("frankfurter:forex", ExchangeId.FRANKFURTER, ProductType.SPOT, MarketCategory.FOREX, "Frankfurter FX", "api.frankfurter.dev /v1/latest", 300_000L),
@@ -124,9 +162,15 @@ object ExchangeCatalogData {
     ): MarketInstrument {
         val feedId = "${source.id}:${product.id}"
         val native = nativeOverride ?: when (source) {
-            ExchangeId.BINGX -> if (product == ProductType.PERPETUAL) "$base-$quote" else "$base-$quote"
-            ExchangeId.ZEBPAY -> "$base-$quote"
+            ExchangeId.BINGX -> "$base-$quote"
+            ExchangeId.ZEBPAY -> if (product == ProductType.PERPETUAL) "$base$quote" else "$base-$quote"
             ExchangeId.OKX -> if (product == ProductType.PERPETUAL) "$base-$quote-SWAP" else "$base-$quote"
+            ExchangeId.KUCOIN -> if (product == ProductType.PERPETUAL) {
+                val b = if (base == "BTC") "XBT" else base
+                "$b${quote}M"
+            } else "$base-$quote"
+            ExchangeId.UPBIT -> "$quote-$base"
+            ExchangeId.MUDREX -> "$base/$quote"
             ExchangeId.COINDCX -> if (product == ProductType.PERPETUAL) "B-${base}_$quote" else "$base$quote"
             else -> "$base$quote"
         }
@@ -267,6 +311,29 @@ object ExchangeCatalogData {
         crypto("ETH", "Ethereum BingX Perp", 3450.0, ExchangeId.BINGX, ProductType.PERPETUAL),
         crypto("SOL", "Solana BingX Perp", 210.2, ExchangeId.BINGX, ProductType.PERPETUAL),
 
+        // Bitget Spot & Perpetual
+        crypto("BTC", "Bitcoin Bitget Spot", 96500.0, ExchangeId.BITGET, ProductType.SPOT),
+        crypto("ETH", "Ethereum Bitget Spot", 3450.0, ExchangeId.BITGET, ProductType.SPOT),
+        crypto("BTC", "Bitcoin Bitget Perp", 96520.0, ExchangeId.BITGET, ProductType.PERPETUAL),
+        crypto("ETH", "Ethereum Bitget Perp", 3452.0, ExchangeId.BITGET, ProductType.PERPETUAL),
+        crypto("SOL", "Solana Bitget Perp", 210.4, ExchangeId.BITGET, ProductType.PERPETUAL),
+
+        // Upbit Spot
+        crypto("BTC", "Bitcoin Upbit KRW", 136500000.0, ExchangeId.UPBIT, ProductType.SPOT, "KRW"),
+        crypto("ETH", "Ethereum Upbit KRW", 4880000.0, ExchangeId.UPBIT, ProductType.SPOT, "KRW"),
+        crypto("BTC", "Bitcoin Upbit USDT", 96500.0, ExchangeId.UPBIT, ProductType.SPOT, "USDT"),
+
+        // OKX Spot & Perpetual
+        crypto("BTC", "Bitcoin OKX Spot", 96500.0, ExchangeId.OKX, ProductType.SPOT),
+        crypto("BTC", "Bitcoin OKX Perp", 96520.0, ExchangeId.OKX, ProductType.PERPETUAL),
+        crypto("ETH", "Ethereum OKX Perp", 3451.0, ExchangeId.OKX, ProductType.PERPETUAL),
+
+        // KuCoin Spot & Perpetual
+        crypto("BTC", "Bitcoin KuCoin Spot", 96500.0, ExchangeId.KUCOIN, ProductType.SPOT),
+        crypto("ETH", "Ethereum KuCoin Spot", 3450.0, ExchangeId.KUCOIN, ProductType.SPOT),
+        crypto("BTC", "Bitcoin KuCoin Perp", 96525.0, ExchangeId.KUCOIN, ProductType.PERPETUAL, "USDT", "XBTUSDTM"),
+        crypto("ETH", "Ethereum KuCoin Perp", 3452.0, ExchangeId.KUCOIN, ProductType.PERPETUAL, "USDT", "ETHUSDTM"),
+
         // CoinDCX Spot & Perpetual
         crypto("BTC", "Bitcoin CoinDCX INR", 8185000.0, ExchangeId.COINDCX, ProductType.SPOT, "INR"),
         crypto("ETH", "Ethereum CoinDCX INR", 292500.0, ExchangeId.COINDCX, ProductType.SPOT, "INR"),
@@ -279,22 +346,40 @@ object ExchangeCatalogData {
         crypto("SOL", "Solana Delta India Perp", 210.3, ExchangeId.DELTA, ProductType.PERPETUAL, "USD", "SOLUSD"),
         crypto("BTC", "Bitcoin Delta India Spot", 96500.0, ExchangeId.DELTA, ProductType.SPOT, "USDT", "BTCUSDT"),
 
-        // ZebPay Spot
+        // ZebPay Spot & Perpetual
         crypto("BTC", "Bitcoin ZebPay INR", 8190000.0, ExchangeId.ZEBPAY, ProductType.SPOT, "INR"),
         crypto("ETH", "Ethereum ZebPay INR", 293000.0, ExchangeId.ZEBPAY, ProductType.SPOT, "INR"),
         crypto("BTC", "Bitcoin ZebPay USDT", 96480.0, ExchangeId.ZEBPAY, ProductType.SPOT, "USDT"),
+        crypto("BTC", "Bitcoin ZebPay Perp", 8195000.0, ExchangeId.ZEBPAY, ProductType.PERPETUAL, "INR", "BTCINR"),
+        crypto("ETH", "Ethereum ZebPay Perp", 293500.0, ExchangeId.ZEBPAY, ProductType.PERPETUAL, "INR", "ETHINR"),
 
-        // CoinSwitch Spot
+        // CoinSwitch Spot & Perpetual
         crypto("BTC", "Bitcoin CoinSwitch INR", 8182000.0, ExchangeId.COINSWITCH, ProductType.SPOT, "INR"),
         crypto("ETH", "Ethereum CoinSwitch INR", 292100.0, ExchangeId.COINSWITCH, ProductType.SPOT, "INR"),
         crypto("SOL", "Solana CoinSwitch INR", 17850.0, ExchangeId.COINSWITCH, ProductType.SPOT, "INR"),
         crypto("BTC", "Bitcoin CoinSwitch USDT", 96500.0, ExchangeId.COINSWITCH, ProductType.SPOT, "USDT"),
         crypto("ETH", "Ethereum CoinSwitch USDT", 3449.0, ExchangeId.COINSWITCH, ProductType.SPOT, "USDT"),
+        crypto("BTC", "Bitcoin CoinSwitch Perp", 96520.0, ExchangeId.COINSWITCH, ProductType.PERPETUAL, "USDT", "BTCUSDT"),
 
         // WazirX Spot
         crypto("BTC", "Bitcoin WazirX INR", 8180000.0, ExchangeId.WAZIRX, ProductType.SPOT, "INR"),
         crypto("ETH", "Ethereum WazirX INR", 291800.0, ExchangeId.WAZIRX, ProductType.SPOT, "INR"),
         crypto("BTC", "Bitcoin WazirX USDT", 96490.0, ExchangeId.WAZIRX, ProductType.SPOT, "USDT"),
+
+        // Mudrex Perpetual
+        crypto("BTC", "Bitcoin Mudrex Perp", 96510.0, ExchangeId.MUDREX, ProductType.PERPETUAL),
+        crypto("ETH", "Ethereum Mudrex Perp", 3451.0, ExchangeId.MUDREX, ProductType.PERPETUAL),
+        crypto("SOL", "Solana Mudrex Perp", 210.2, ExchangeId.MUDREX, ProductType.PERPETUAL),
+
+        // CoinMarketCap Spot
+        crypto("BTC", "Bitcoin (CoinMarketCap)", 96500.0, ExchangeId.COINMARKETCAP, ProductType.SPOT, "USD", "1"),
+        crypto("ETH", "Ethereum (CoinMarketCap)", 3450.0, ExchangeId.COINMARKETCAP, ProductType.SPOT, "USD", "1027"),
+        crypto("SOL", "Solana (CoinMarketCap)", 210.0, ExchangeId.COINMARKETCAP, ProductType.SPOT, "USD", "5426"),
+
+        // CoinGecko Spot
+        crypto("BTC", "Bitcoin (CoinGecko)", 96500.0, ExchangeId.COINGECKO, ProductType.SPOT, "USD", "bitcoin"),
+        crypto("ETH", "Ethereum (CoinGecko)", 3450.0, ExchangeId.COINGECKO, ProductType.SPOT, "USD", "ethereum"),
+        crypto("SOL", "Solana (CoinGecko)", 210.0, ExchangeId.COINGECKO, ProductType.SPOT, "USD", "solana"),
 
         // Seeded Crypto Options (Binance, Bybit, Delta India — live feeds overwrite/expand)
         option(ExchangeId.BINANCE, "BTC", "BTC-100000-C", "BTC Call Option 100k", 2450.0),
@@ -406,7 +491,11 @@ object ExchangeCatalogData {
     fun matchesQuery(inst: MarketInstrument, rawQuery: String): Boolean {
         val q = rawQuery.trim()
         if (q.isEmpty()) return true
-        val tokens = q.lowercase(Locale.US).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val normQuery = q.lowercase(Locale.US)
+            .replace("coinmarket cap", "coinmarketcap")
+            .replace("coin market cap", "coinmarketcap")
+            .replace("coin gecko", "coingecko")
+        val tokens = normQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
         val normSymbol = inst.symbol.lowercase(Locale.US).replace("/", "")
         val normNative = inst.nativeSymbol.lowercase(Locale.US)
         val normName = inst.name.lowercase(Locale.US)
@@ -414,7 +503,12 @@ object ExchangeCatalogData {
         val normSourceId = inst.source.id.lowercase(Locale.US)
 
         return tokens.all { rawTok ->
-            val tok = if (rawTok == "coinswith") "coinswitch" else rawTok
+            val tok = when (rawTok) {
+                "coinswith" -> "coinswitch"
+                "cmc" -> "coinmarketcap"
+                "cg" -> "coingecko"
+                else -> rawTok
+            }
             when {
                 tok == ".p" || tok == "perp" || tok == "perpetual" ->
                     inst.product == ProductType.PERPETUAL

@@ -10,8 +10,10 @@ import com.example.model.Timeframe
 import com.example.model.TimeframeSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -64,6 +66,30 @@ class ExchangeApiClient {
         }
     }
 
+    private fun postJsonString(url: String, jsonBody: String): String {
+        val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder()
+            .url(url)
+            .post(body)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "YouChart-Android/2.0")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val respBody = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val hint = when (resp.code) {
+                    401 -> "Authentication required (HTTP 401)"
+                    403, 451 -> "Region/WAF restricted (HTTP ${resp.code})"
+                    429 -> "Rate limited (HTTP 429)"
+                    else -> "HTTP ${resp.code}"
+                }
+                throw ExchangeHttpException(resp.code, hint)
+            }
+            return respBody
+        }
+    }
+
     private fun getWithFallback(urls: List<String>): String {
         var lastError: Exception? = null
         for (url in urls) {
@@ -87,6 +113,11 @@ class ExchangeApiClient {
             "bybit:options" -> fetchBybitOptions(feedId)
             "bingx:spot" -> fetchBingxSpot(feedId)
             "bingx:perpetual" -> fetchBingxPerp(feedId)
+            "bitget:spot" -> fetchBitgetSpot(feedId)
+            "bitget:perpetual" -> fetchBitgetPerp(feedId)
+            "upbit:spot" -> fetchUpbitSpot(feedId)
+            "kucoin:spot" -> fetchKucoinSpot(feedId)
+            "kucoin:perpetual" -> fetchKucoinPerp(feedId)
             "okx:spot" -> fetchOkx("SPOT", ProductType.SPOT, feedId)
             "okx:perpetual" -> fetchOkx("SWAP", ProductType.PERPETUAL, feedId)
             "delta:perpetual" -> fetchDeltaByType("perpetual_futures", ProductType.PERPETUAL, feedId)
@@ -96,8 +127,13 @@ class ExchangeApiClient {
             "coindcx:spot" -> fetchCoinDcxSpot(feedId)
             "coindcx:perpetual" -> fetchCoinDcxPerp(feedId)
             "coinswitch:spot" -> fetchCoinSwitchSpot(feedId)
+            "coinswitch:perpetual" -> fetchCoinSwitchPerp(feedId)
             "wazirx:spot" -> fetchWazirXSpot(feedId)
             "zebpay:spot" -> fetchZebPaySpot(feedId)
+            "zebpay:perpetual" -> fetchZebPayPerp(feedId)
+            "mudrex:perpetual" -> fetchMudrexPerp(feedId)
+            "coinmarketcap:spot" -> fetchCoinMarketCapSpot(feedId)
+            "coingecko:spot" -> fetchCoinGeckoSpot(feedId)
             "frankfurter:forex" -> fetchFrankfurterForex(feedId)
             "coingecko:dominance" -> fetchCoinGeckoDominance(feedId)
             "yahoo:commodities" -> fetchYahooCategoryFeed(MarketCategory.COMMODITIES, feedId)
@@ -695,50 +731,355 @@ class ExchangeApiClient {
         return out.sortedByDescending { it.volumeQuote ?: 0.0 }.take(150)
     }
 
-    private fun fetchCoinSwitchSpot(feedId: String): List<MarketInstrument> {
-        // Attempt CoinSwitch public exchange ticker; fallback cleanly if API restricts unauthenticated access
-        val raw = getWithFallback(
-            listOf(
-                "https://coinswitch.co/api/v2/exchange/tickers",
-                "https://api.coinswitch.co/trade/api/v2/24hr/all-pairs/ticker?exchange=coinswitchx"
-            )
-        )
+    private fun fetchBitgetSpot(feedId: String): List<MarketInstrument> {
+        val raw = getJsonString("https://api.bitget.com/api/v2/spot/market/tickers")
         val root = JSONObject(raw)
-        val data = root.optJSONObject("data") ?: JSONObject()
-        val out = ArrayList<MarketInstrument>(100)
-        val keys = data.keys()
-        while (keys.hasNext()) {
-            val pair = keys.next()
-            val o = data.optJSONObject(pair) ?: continue
-            val parts = pair.uppercase().split("/", "-", "_")
-            if (parts.size < 2) continue
-            val last = o.optDouble("lastPrice").takeIf { !it.isNaN() && it > 0 }
-                ?: o.optString("lastPrice").toDoubleOrNull()?.takeIf { it > 0 }
-                ?: continue
+        if (root.optString("code") != "00000") {
+            throw IllegalStateException(root.optString("msg", "Bitget spot error"))
+        }
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val quotes = listOf("USDT", "USDC", "BTC", "ETH", "EUR")
+        val out = ArrayList<MarketInstrument>(250)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val sym = o.optString("symbol")
+            val last = o.optString("lastPr").toDoubleOrNull() ?: continue
+            if (sym.isEmpty() || last <= 0.0) continue
+            val (base, quote) = splitPair(sym, quotes) ?: continue
+            if (quote !in setOf("USDT", "USDC", "BTC", "ETH")) continue
+            val open = o.optString("open").toDoubleOrNull()
+            val chgPct = o.optString("change24h").toDoubleOrNull()?.times(100.0)
+            val chg = if (open != null && open > 0.0) last - open else null
             out.add(
                 MarketInstrument(
-                    key = "$feedId:$pair",
+                    key = "$feedId:$sym",
                     feedId = feedId,
-                    source = ExchangeId.COINSWITCH,
+                    source = ExchangeId.BITGET,
                     product = ProductType.SPOT,
                     category = MarketCategory.CRYPTO,
-                    symbol = "${parts[0]}/${parts[1]}",
-                    nativeSymbol = pair,
-                    base = parts[0],
-                    quote = parts[1],
-                    name = "${parts[0]} CoinSwitch Spot",
+                    symbol = "$base/$quote",
+                    nativeSymbol = sym,
+                    base = base,
+                    quote = quote,
+                    name = "$base Spot",
                     price = last,
-                    changePercent = o.optString("percentageChange").toDoubleOrNull(),
-                    high = o.optString("highPrice").toDoubleOrNull(),
-                    low = o.optString("lowPrice").toDoubleOrNull(),
-                    volumeQuote = o.optString("quoteVolume").toDoubleOrNull(),
+                    change = chg,
+                    changePercent = chgPct,
+                    open = open,
+                    high = o.optString("high24h").toDoubleOrNull(),
+                    low = o.optString("low24h").toDoubleOrNull(),
+                    bid = o.optString("bidPr").toDoubleOrNull(),
+                    ask = o.optString("askPr").toDoubleOrNull(),
+                    volumeBase = o.optString("baseVolume").toDoubleOrNull(),
+                    volumeQuote = o.optString("usdtVolume").toDoubleOrNull()
+                        ?: o.optString("quoteVolume").toDoubleOrNull(),
+                    decimals = ExchangeCatalogData.inferDecimals(last),
+                    refPrice = last,
+                    asOf = o.optString("ts").toLongOrNull() ?: System.currentTimeMillis()
+                )
+            )
+        }
+        return out.sortedByDescending { it.volumeQuote ?: 0.0 }.take(200)
+    }
+
+    private fun fetchBitgetPerp(feedId: String): List<MarketInstrument> {
+        val raw = getJsonString("https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES")
+        val root = JSONObject(raw)
+        if (root.optString("code") != "00000") {
+            throw IllegalStateException(root.optString("msg", "Bitget perpetual error"))
+        }
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val quotes = listOf("USDT", "USDC")
+        val out = ArrayList<MarketInstrument>(250)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val sym = o.optString("symbol")
+            val last = o.optString("lastPr").toDoubleOrNull() ?: continue
+            if (sym.isEmpty() || last <= 0.0) continue
+            val (base, quote) = splitPair(sym, quotes) ?: continue
+            val open = o.optString("openUtc").toDoubleOrNull()
+                ?: o.optString("open24h").toDoubleOrNull()
+            val chgPct = o.optString("change24h").toDoubleOrNull()?.times(100.0)
+            val chg = if (open != null && open > 0.0) last - open else null
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$sym",
+                    feedId = feedId,
+                    source = ExchangeId.BITGET,
+                    product = ProductType.PERPETUAL,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$base/$quote",
+                    nativeSymbol = sym,
+                    base = base,
+                    quote = quote,
+                    name = "$base Perpetual",
+                    price = last,
+                    change = chg,
+                    changePercent = chgPct,
+                    open = open,
+                    high = o.optString("high24h").toDoubleOrNull(),
+                    low = o.optString("low24h").toDoubleOrNull(),
+                    bid = o.optString("bidPr").toDoubleOrNull(),
+                    ask = o.optString("askPr").toDoubleOrNull(),
+                    volumeBase = o.optString("baseVolume").toDoubleOrNull(),
+                    volumeQuote = o.optString("usdtVolume").toDoubleOrNull()
+                        ?: o.optString("quoteVolume").toDoubleOrNull(),
+                    mark = o.optString("markPrice").toDoubleOrNull(),
+                    index = o.optString("indexPrice").toDoubleOrNull(),
+                    fundingRate = o.optString("fundingRate").toDoubleOrNull(),
+                    decimals = ExchangeCatalogData.inferDecimals(last),
+                    refPrice = last,
+                    asOf = o.optString("ts").toLongOrNull() ?: System.currentTimeMillis()
+                )
+            )
+        }
+        return out.sortedByDescending { it.volumeQuote ?: 0.0 }.take(200)
+    }
+
+    private fun fetchUpbitSpot(feedId: String): List<MarketInstrument> {
+        val raw = getWithFallback(
+            listOf(
+                "https://api.upbit.com/v1/ticker/all?quote_currencies=KRW,BTC,USDT",
+                "https://sg-api.upbit.com/v1/ticker/all?quote_currencies=SGD,BTC,USDT"
+            )
+        )
+        val arr = JSONArray(raw)
+        val out = ArrayList<MarketInstrument>(250)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val market = o.optString("market")
+            val parts = market.split("-")
+            if (parts.size != 2) continue
+            val quote = parts[0]
+            val base = parts[1]
+            val last = o.optDouble("trade_price", Double.NaN)
+            if (!last.isFinite() || last <= 0.0) continue
+            val chg = o.optDouble("signed_change_price", Double.NaN).takeIf { it.isFinite() }
+            val chgPct = o.optDouble("signed_change_rate", Double.NaN).takeIf { it.isFinite() }?.times(100.0)
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$market",
+                    feedId = feedId,
+                    source = ExchangeId.UPBIT,
+                    product = ProductType.SPOT,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$base/$quote",
+                    nativeSymbol = market,
+                    base = base,
+                    quote = quote,
+                    name = "$base Spot",
+                    price = last,
+                    change = chg,
+                    changePercent = chgPct,
+                    open = o.optDouble("opening_price", Double.NaN).takeIf { it.isFinite() },
+                    high = o.optDouble("high_price", Double.NaN).takeIf { it.isFinite() },
+                    low = o.optDouble("low_price", Double.NaN).takeIf { it.isFinite() },
+                    volumeBase = o.optDouble("acc_trade_volume_24h", Double.NaN).takeIf { it.isFinite() },
+                    volumeQuote = o.optDouble("acc_trade_price_24h", Double.NaN).takeIf { it.isFinite() },
+                    decimals = ExchangeCatalogData.inferDecimals(last),
+                    refPrice = last,
+                    asOf = o.optLong("timestamp", System.currentTimeMillis())
+                )
+            )
+        }
+        return out.sortedByDescending { it.volumeQuote ?: 0.0 }.take(200)
+    }
+
+    private fun fetchKucoinSpot(feedId: String): List<MarketInstrument> {
+        val raw = getJsonString("https://api.kucoin.com/api/v1/market/allTickers")
+        val root = JSONObject(raw)
+        val data = root.optJSONObject("data") ?: return emptyList()
+        val time = data.optLong("time", System.currentTimeMillis())
+        val arr = data.optJSONArray("ticker") ?: return emptyList()
+        val out = ArrayList<MarketInstrument>(250)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val sym = o.optString("symbol")
+            val parts = sym.split("-")
+            if (parts.size != 2) continue
+            val base = parts[0]
+            val quote = parts[1]
+            if (quote !in setOf("USDT", "USDC", "BTC", "ETH")) continue
+            val last = o.optString("last").toDoubleOrNull() ?: continue
+            if (last <= 0.0) continue
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$sym",
+                    feedId = feedId,
+                    source = ExchangeId.KUCOIN,
+                    product = ProductType.SPOT,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$base/$quote",
+                    nativeSymbol = sym,
+                    base = base,
+                    quote = quote,
+                    name = "$base Spot",
+                    price = last,
+                    change = o.optString("changePrice").toDoubleOrNull(),
+                    changePercent = o.optString("changeRate").toDoubleOrNull()?.times(100.0),
+                    high = o.optString("high").toDoubleOrNull(),
+                    low = o.optString("low").toDoubleOrNull(),
+                    bid = o.optString("buy").toDoubleOrNull(),
+                    ask = o.optString("sell").toDoubleOrNull(),
+                    volumeBase = o.optString("vol").toDoubleOrNull(),
+                    volumeQuote = o.optString("volValue").toDoubleOrNull(),
+                    decimals = ExchangeCatalogData.inferDecimals(last),
+                    refPrice = last,
+                    asOf = time
+                )
+            )
+        }
+        return out.sortedByDescending { it.volumeQuote ?: 0.0 }.take(200)
+    }
+
+    private fun fetchKucoinPerp(feedId: String): List<MarketInstrument> {
+        val raw = getJsonString("https://api-futures.kucoin.com/api/v1/contracts/active")
+        val root = JSONObject(raw)
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<MarketInstrument>(200)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val sym = o.optString("symbol")
+            val type = o.optString("type")
+            if (sym.isEmpty() || (type.isNotEmpty() && !type.contains("FFWCS", ignoreCase = true) && sym.contains("-"))) continue
+            val rawBase = o.optString("baseCurrency").uppercase(Locale.US)
+            val base = if (rawBase == "XBT") "BTC" else rawBase
+            val quote = o.optString("quoteCurrency").uppercase(Locale.US).ifEmpty { "USDT" }
+            if (base.isEmpty() || quote !in setOf("USDT", "USDC", "USD")) continue
+            val last = o.optDouble("lastTradePrice", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                ?: o.optDouble("markPrice", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                ?: continue
+            val chgPct = o.optDouble("priceChgPct", Double.NaN).takeIf { it.isFinite() }?.times(100.0)
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$sym",
+                    feedId = feedId,
+                    source = ExchangeId.KUCOIN,
+                    product = ProductType.PERPETUAL,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$base/$quote",
+                    nativeSymbol = sym,
+                    base = base,
+                    quote = quote,
+                    name = "$base Perpetual",
+                    price = last,
+                    changePercent = chgPct,
+                    high = o.optDouble("highPrice", Double.NaN).takeIf { it.isFinite() },
+                    low = o.optDouble("lowPrice", Double.NaN).takeIf { it.isFinite() },
+                    volumeBase = o.optDouble("volumeOf24h", Double.NaN).takeIf { it.isFinite() },
+                    volumeQuote = o.optDouble("turnoverOf24h", Double.NaN).takeIf { it.isFinite() },
+                    mark = o.optDouble("markPrice", Double.NaN).takeIf { it.isFinite() },
+                    index = o.optDouble("indexPrice", Double.NaN).takeIf { it.isFinite() },
+                    fundingRate = o.optDouble("fundingFeeRate", Double.NaN).takeIf { it.isFinite() },
                     decimals = ExchangeCatalogData.inferDecimals(last),
                     refPrice = last,
                     asOf = System.currentTimeMillis()
                 )
             )
         }
+        return out.sortedByDescending { it.volumeQuote ?: 0.0 }.take(180)
+    }
+
+    private fun parseCoinSwitchPayload(
+        raw: String,
+        feedId: String,
+        product: ProductType
+    ): List<MarketInstrument> {
+        val root = JSONObject(raw)
+        val out = ArrayList<MarketInstrument>(120)
+        val dataObj = root.optJSONObject("data")
+        val dataArr = root.optJSONArray("data")
+        if (dataObj != null) {
+            val keys = dataObj.keys()
+            while (keys.hasNext()) {
+                val pair = keys.next()
+                val o = dataObj.optJSONObject(pair) ?: continue
+                val parts = pair.uppercase(Locale.US).split("/", "-", "_")
+                if (parts.size < 2) continue
+                val last = o.optDouble("lastPrice").takeIf { !it.isNaN() && it > 0 }
+                    ?: o.optString("lastPrice").toDoubleOrNull()?.takeIf { it > 0 }
+                    ?: o.optString("close").toDoubleOrNull()?.takeIf { it > 0 }
+                    ?: continue
+                out.add(
+                    MarketInstrument(
+                        key = "$feedId:$pair",
+                        feedId = feedId,
+                        source = ExchangeId.COINSWITCH,
+                        product = product,
+                        category = MarketCategory.CRYPTO,
+                        symbol = "${parts[0]}/${parts[1]}",
+                        nativeSymbol = pair,
+                        base = parts[0],
+                        quote = parts[1],
+                        name = "${parts[0]} ${product.label}",
+                        price = last,
+                        changePercent = o.optString("percentageChange").toDoubleOrNull()
+                            ?: o.optString("priceChangePercent").toDoubleOrNull(),
+                        high = o.optString("highPrice").toDoubleOrNull(),
+                        low = o.optString("lowPrice").toDoubleOrNull(),
+                        volumeQuote = o.optString("quoteVolume").toDoubleOrNull()
+                            ?: o.optString("volume").toDoubleOrNull(),
+                        decimals = ExchangeCatalogData.inferDecimals(last),
+                        refPrice = last,
+                        asOf = System.currentTimeMillis()
+                    )
+                )
+            }
+        } else if (dataArr != null) {
+            for (i in 0 until dataArr.length()) {
+                val o = dataArr.optJSONObject(i) ?: continue
+                val pair = o.optString("symbol").ifEmpty { o.optString("pair") }
+                val parts = pair.uppercase(Locale.US).split("/", "-", "_")
+                if (parts.size < 2) continue
+                val last = o.optDouble("lastPrice").takeIf { !it.isNaN() && it > 0 }
+                    ?: o.optString("lastPrice").toDoubleOrNull()?.takeIf { it > 0 }
+                    ?: continue
+                out.add(
+                    MarketInstrument(
+                        key = "$feedId:$pair",
+                        feedId = feedId,
+                        source = ExchangeId.COINSWITCH,
+                        product = product,
+                        category = MarketCategory.CRYPTO,
+                        symbol = "${parts[0]}/${parts[1]}",
+                        nativeSymbol = pair,
+                        base = parts[0],
+                        quote = parts[1],
+                        name = "${parts[0]} ${product.label}",
+                        price = last,
+                        changePercent = o.optString("percentageChange").toDoubleOrNull(),
+                        high = o.optString("highPrice").toDoubleOrNull(),
+                        low = o.optString("lowPrice").toDoubleOrNull(),
+                        volumeQuote = o.optString("quoteVolume").toDoubleOrNull(),
+                        decimals = ExchangeCatalogData.inferDecimals(last),
+                        refPrice = last,
+                        asOf = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
         return out
+    }
+
+    private fun fetchCoinSwitchSpot(feedId: String): List<MarketInstrument> {
+        val raw = getWithFallback(
+            listOf(
+                "https://coinswitch.co/trade/api/v2/24hr/all-pairs/ticker?exchange=coinswitchx",
+                "https://coinswitch.co/api/v2/exchange/tickers",
+                "https://api.coinswitch.co/trade/api/v2/24hr/all-pairs/ticker?exchange=coinswitchx"
+            )
+        )
+        return parseCoinSwitchPayload(raw, feedId, ProductType.SPOT)
+    }
+
+    private fun fetchCoinSwitchPerp(feedId: String): List<MarketInstrument> {
+        val raw = getWithFallback(
+            listOf(
+                "https://coinswitch.co/trade/api/v2/futures/all-pairs/ticker?exchange=EXCHANGE_2",
+                "https://coinswitch.co/trade/api/v2/futures/all-pairs/ticker"
+            )
+        )
+        return parseCoinSwitchPayload(raw, feedId, ProductType.PERPETUAL)
     }
 
     private fun fetchWazirXSpot(feedId: String): List<MarketInstrument> {
@@ -856,6 +1197,264 @@ class ExchangeApiClient {
                     )
                 )
             }
+        }
+        return out
+    }
+
+    private fun fetchZebPayPerp(feedId: String): List<MarketInstrument> {
+        val raw = getJsonString("https://futuresbe.zebpay.com/api/v1/market/markets")
+        val root = JSONObject(raw)
+        val dataObj = root.optJSONObject("data")
+        val arr = root.optJSONArray("data")
+            ?: dataObj?.optJSONArray("markets")
+            ?: dataObj?.optJSONArray("symbols")
+            ?: return emptyList()
+        val out = ArrayList<MarketInstrument>(100)
+        val quotes = listOf("INR", "USDT", "USDC", "USD")
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val sym = o.optString("symbol").ifEmpty { o.optString("pair") }.uppercase(Locale.US)
+            if (sym.isEmpty()) continue
+            val base = o.optString("baseAsset").uppercase(Locale.US).ifEmpty {
+                splitPair(sym.replace("-", "").replace("_", ""), quotes)?.first.orEmpty()
+            }
+            val quote = o.optString("quoteAsset").uppercase(Locale.US).ifEmpty {
+                splitPair(sym.replace("-", "").replace("_", ""), quotes)?.second ?: "INR"
+            }
+            if (base.isEmpty()) continue
+            var last = o.optDouble("lastPrice", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                ?: o.optString("lastPrice").toDoubleOrNull()?.takeIf { it > 0.0 }
+                ?: o.optString("markPrice").toDoubleOrNull()?.takeIf { it > 0.0 }
+                ?: o.optString("price").toDoubleOrNull()?.takeIf { it > 0.0 }
+            var chgPct = o.optString("priceChangePercent").toDoubleOrNull()
+            var high = o.optString("highPrice").toDoubleOrNull()
+            var low = o.optString("lowPrice").toDoubleOrNull()
+            var vol = o.optString("quoteVolume").toDoubleOrNull()
+                ?: o.optString("volume").toDoubleOrNull()
+
+            if (last == null && out.size < 20) {
+                runCatching {
+                    val tRaw = getJsonString("https://futuresbe.zebpay.com/api/v1/market/ticker24Hr?symbol=$sym")
+                    val tRoot = JSONObject(tRaw)
+                    val tObj = tRoot.optJSONObject("data") ?: tRoot
+                    last = tObj.optString("lastPrice").toDoubleOrNull()?.takeIf { it > 0.0 }
+                        ?: tObj.optString("close").toDoubleOrNull()?.takeIf { it > 0.0 }
+                    chgPct = chgPct ?: tObj.optString("priceChangePercent").toDoubleOrNull()
+                    high = high ?: tObj.optString("highPrice").toDoubleOrNull()
+                    low = low ?: tObj.optString("lowPrice").toDoubleOrNull()
+                    vol = vol ?: tObj.optString("quoteVolume").toDoubleOrNull()
+                }
+            }
+            val ref = last ?: ExchangeCatalogData.defaultInstruments
+                .firstOrNull { it.base == base && it.quote == quote }?.refPrice ?: 100.0
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$sym",
+                    feedId = feedId,
+                    source = ExchangeId.ZEBPAY,
+                    product = ProductType.PERPETUAL,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$base/$quote",
+                    nativeSymbol = sym,
+                    base = base,
+                    quote = quote,
+                    name = "$base Perpetual",
+                    price = last,
+                    changePercent = chgPct,
+                    high = high,
+                    low = low,
+                    volumeQuote = vol,
+                    decimals = ExchangeCatalogData.inferDecimals(ref),
+                    refPrice = ref,
+                    asOf = if (last != null) System.currentTimeMillis() else null
+                )
+            )
+        }
+        return out.take(100)
+    }
+
+    private fun fetchMudrexPerp(feedId: String): List<MarketInstrument> {
+        val pairs = listOf(
+            "BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT", "XRP/USDT",
+            "DOGE/USDT", "ADA/USDT", "AVAX/USDT", "LINK/USDT", "DOT/USDT",
+            "LTC/USDT", "BCH/USDT", "UNI/USDT", "ATOM/USDT", "NEAR/USDT",
+            "APT/USDT", "ARB/USDT", "OP/USDT", "SUI/USDT", "PEPE/USDT",
+            "TON/USDT", "INJ/USDT", "TRX/USDT", "FIL/USDT", "AAVE/USDT"
+        )
+        val endSec = System.currentTimeMillis() / 1000L
+        val startSec = endSec - 3L * 86_400L
+        val raw = getJsonString(
+            "https://trade.mudrex.com/fapi/v1/price/kline?assets=${pairs.joinToString(",")}&aggregation=1d&start_time=$startSec&end_time=$endSec"
+        )
+        val ticks = JSONObject(raw)
+            .optJSONObject("data")
+            ?.optJSONObject("asset_ticks") ?: return emptyList()
+        val out = ArrayList<MarketInstrument>(pairs.size)
+        for (pair in pairs) {
+            val arr = ticks.optJSONArray(pair.lowercase(Locale.US))
+                ?: ticks.optJSONArray(pair)
+                ?: continue
+            if (arr.length() == 0) continue
+            val lastRow = arr.getJSONArray(arr.length() - 1)
+            val prevRow = if (arr.length() >= 2) arr.getJSONArray(arr.length() - 2) else null
+            val last = lastRow.optDouble(4, Double.NaN)
+            if (!last.isFinite() || last <= 0.0) continue
+            val open = lastRow.optDouble(1, Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            val high = lastRow.optDouble(2, Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            val low = lastRow.optDouble(3, Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+            val volBase = lastRow.optDouble(5, Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+            val prevClose = prevRow?.optDouble(4, Double.NaN)?.takeIf { it.isFinite() && it > 0.0 } ?: open
+            val chg = if (prevClose != null && prevClose > 0.0) last - prevClose else null
+            val chgPct = if (chg != null && prevClose != null && prevClose > 0.0) (chg / prevClose) * 100.0 else null
+            val parts = pair.split("/")
+            val base = parts[0]
+            val quote = parts[1]
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$pair",
+                    feedId = feedId,
+                    source = ExchangeId.MUDREX,
+                    product = ProductType.PERPETUAL,
+                    category = MarketCategory.CRYPTO,
+                    symbol = pair,
+                    nativeSymbol = pair,
+                    base = base,
+                    quote = quote,
+                    name = "$base Perpetual",
+                    price = last,
+                    change = chg,
+                    changePercent = chgPct,
+                    open = open,
+                    high = high,
+                    low = low,
+                    volumeBase = volBase,
+                    volumeQuote = if (volBase != null) volBase * last else null,
+                    decimals = ExchangeCatalogData.inferDecimals(last),
+                    refPrice = last,
+                    asOf = lastRow.optLong(0, endSec) * 1000L
+                )
+            )
+        }
+        return out
+    }
+
+    private fun fetchCoinMarketCapSpot(feedId: String): List<MarketInstrument> {
+        val raw = getWithFallback(
+            listOf(
+                "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=150&convert=USD",
+                "https://api.coinmarketcap.com/data-api/v3/cryptocurrency/listing?start=1&limit=150&sortBy=market_cap&sortType=desc&convert=USD"
+            )
+        )
+        val root = JSONObject(raw)
+        val out = ArrayList<MarketInstrument>(150)
+        val dataArr = root.optJSONArray("data")
+        if (dataArr != null) {
+            for (i in 0 until dataArr.length()) {
+                val o = dataArr.getJSONObject(i)
+                val sym = o.optString("symbol").uppercase(Locale.US)
+                val name = o.optString("name").ifEmpty { sym }
+                val usd = o.optJSONObject("quote")?.optJSONObject("USD") ?: continue
+                val price = usd.optDouble("price", Double.NaN)
+                if (sym.isEmpty() || !price.isFinite() || price <= 0.0) continue
+                out.add(
+                    MarketInstrument(
+                        key = "$feedId:${sym}USD",
+                        feedId = feedId,
+                        source = ExchangeId.COINMARKETCAP,
+                        product = ProductType.SPOT,
+                        category = MarketCategory.CRYPTO,
+                        symbol = "$sym/USD",
+                        nativeSymbol = "${sym}USD",
+                        base = sym,
+                        quote = "USD",
+                        name = "$name Spot",
+                        price = price,
+                        changePercent = usd.optDouble("percent_change_24h", Double.NaN).takeIf { it.isFinite() },
+                        volumeQuote = usd.optDouble("volume_24h", Double.NaN).takeIf { it.isFinite() },
+                        decimals = ExchangeCatalogData.inferDecimals(price),
+                        refPrice = price,
+                        asOf = System.currentTimeMillis()
+                    )
+                )
+            }
+            return out
+        }
+        val list = root.optJSONObject("data")?.optJSONArray("cryptoCurrencyList") ?: return emptyList()
+        for (i in 0 until list.length()) {
+            val o = list.getJSONObject(i)
+            val sym = o.optString("symbol").uppercase(Locale.US)
+            val name = o.optString("name").ifEmpty { sym }
+            val quotes = o.optJSONArray("quotes") ?: continue
+            var usdObj: JSONObject? = null
+            for (qIdx in 0 until quotes.length()) {
+                val q = quotes.optJSONObject(qIdx) ?: continue
+                if (q.optString("name").equals("USD", ignoreCase = true) || usdObj == null) {
+                    usdObj = q
+                }
+            }
+            val usd = usdObj ?: continue
+            val price = usd.optDouble("price", Double.NaN)
+            if (sym.isEmpty() || !price.isFinite() || price <= 0.0) continue
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:${sym}USD",
+                    feedId = feedId,
+                    source = ExchangeId.COINMARKETCAP,
+                    product = ProductType.SPOT,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$sym/USD",
+                    nativeSymbol = "${sym}USD",
+                    base = sym,
+                    quote = "USD",
+                    name = "$name Spot",
+                    price = price,
+                    changePercent = usd.optDouble("percentChange24h", Double.NaN).takeIf { it.isFinite() },
+                    volumeQuote = usd.optDouble("volume24h", Double.NaN).takeIf { it.isFinite() },
+                    decimals = ExchangeCatalogData.inferDecimals(price),
+                    refPrice = price,
+                    asOf = System.currentTimeMillis()
+                )
+            )
+        }
+        return out
+    }
+
+    private fun fetchCoinGeckoSpot(feedId: String): List<MarketInstrument> {
+        val raw = getJsonString(
+            "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=150&page=1&sparkline=false&price_change_percentage=24h"
+        )
+        val arr = JSONArray(raw)
+        val out = ArrayList<MarketInstrument>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val coinId = o.optString("id")
+            val base = o.optString("symbol").uppercase(Locale.US)
+            val name = o.optString("name").ifEmpty { base }
+            val price = o.optDouble("current_price", Double.NaN)
+            if (coinId.isEmpty() || base.isEmpty() || !price.isFinite() || price <= 0.0) continue
+            out.add(
+                MarketInstrument(
+                    key = "$feedId:$coinId",
+                    feedId = feedId,
+                    source = ExchangeId.COINGECKO,
+                    product = ProductType.SPOT,
+                    category = MarketCategory.CRYPTO,
+                    symbol = "$base/USD",
+                    nativeSymbol = coinId,
+                    base = base,
+                    quote = "USD",
+                    name = "$name Spot",
+                    price = price,
+                    change = o.optDouble("price_change_24h", Double.NaN).takeIf { it.isFinite() },
+                    changePercent = o.optDouble("price_change_percentage_24h", Double.NaN).takeIf { it.isFinite() },
+                    high = o.optDouble("high_24h", Double.NaN).takeIf { it.isFinite() },
+                    low = o.optDouble("low_24h", Double.NaN).takeIf { it.isFinite() },
+                    volumeQuote = o.optDouble("total_volume", Double.NaN).takeIf { it.isFinite() },
+                    decimals = ExchangeCatalogData.inferDecimals(price),
+                    refPrice = price,
+                    asOf = System.currentTimeMillis()
+                )
+            )
         }
         return out
     }
@@ -1108,6 +1707,9 @@ class ExchangeApiClient {
             }
         }
         ExchangeId.BINGX -> fetchBingxCandles(instrument, timeframe, limit, endTimeMs)
+        ExchangeId.BITGET -> fetchBitgetCandles(instrument, timeframe, limit, endTimeMs)
+        ExchangeId.UPBIT -> fetchUpbitCandles(instrument, timeframe, limit, endTimeMs)
+        ExchangeId.KUCOIN -> fetchKucoinCandles(instrument, timeframe, limit, endTimeMs)
         ExchangeId.OKX -> fetchOkxCandles(instrument, timeframe, limit, endTimeMs)
         ExchangeId.COINBASE -> fetchCoinbaseCandles(instrument, timeframe, limit, endTimeMs)
         ExchangeId.DELTA -> {
@@ -1127,8 +1729,41 @@ class ExchangeApiClient {
             if (dcx.isNotEmpty()) {
                 dcx
             } else if (instrument.quote in setOf("USDT", "USD", "USDC")) {
+                val targetProd = if (instrument.product == ProductType.PERPETUAL) ProductType.PERPETUAL else ProductType.SPOT
                 fetchBinanceCandles(
-                    instrument.copy(nativeSymbol = "${instrument.base}USDT", product = ProductType.SPOT),
+                    instrument.copy(nativeSymbol = "${instrument.base}USDT", product = targetProd),
+                    timeframe,
+                    limit,
+                    endTimeMs
+                )
+            } else {
+                emptyList()
+            }
+        }
+        ExchangeId.COINSWITCH -> {
+            val cs = runCatching { fetchCoinSwitchCandles(instrument, timeframe, limit, endTimeMs) }.getOrDefault(emptyList())
+            if (cs.isNotEmpty()) {
+                cs
+            } else if (instrument.quote in setOf("USDT", "USD", "USDC")) {
+                val targetProd = if (instrument.product == ProductType.PERPETUAL) ProductType.PERPETUAL else ProductType.SPOT
+                fetchBinanceCandles(
+                    instrument.copy(nativeSymbol = "${instrument.base}USDT", product = targetProd),
+                    timeframe,
+                    limit,
+                    endTimeMs
+                )
+            } else {
+                emptyList()
+            }
+        }
+        ExchangeId.ZEBPAY -> {
+            val zp = runCatching { fetchZebPayCandles(instrument, timeframe, limit, endTimeMs) }.getOrDefault(emptyList())
+            if (zp.isNotEmpty()) {
+                zp
+            } else if (instrument.quote in setOf("USDT", "USD", "USDC")) {
+                val targetProd = if (instrument.product == ProductType.PERPETUAL) ProductType.PERPETUAL else ProductType.SPOT
+                fetchBinanceCandles(
+                    instrument.copy(nativeSymbol = "${instrument.base}USDT", product = targetProd),
                     timeframe,
                     limit,
                     endTimeMs
@@ -1150,6 +1785,52 @@ class ExchangeApiClient {
                 )
             } else {
                 emptyList()
+            }
+        }
+        ExchangeId.MUDREX -> {
+            val mdx = runCatching { fetchMudrexCandles(instrument, timeframe, limit, endTimeMs) }.getOrDefault(emptyList())
+            if (mdx.isNotEmpty()) {
+                mdx
+            } else if (instrument.quote in setOf("USDT", "USD", "USDC")) {
+                fetchBinanceCandles(
+                    instrument.copy(nativeSymbol = "${instrument.base}USDT", product = ProductType.PERPETUAL),
+                    timeframe,
+                    limit,
+                    endTimeMs
+                )
+            } else {
+                emptyList()
+            }
+        }
+        ExchangeId.COINMARKETCAP -> {
+            val pair = if (instrument.base.equals("USDT", ignoreCase = true)) "USDCUSDT" else "${instrument.base}USDT"
+            fetchBinanceCandles(
+                instrument.copy(nativeSymbol = pair, product = ProductType.SPOT),
+                timeframe,
+                limit,
+                endTimeMs
+            )
+        }
+        ExchangeId.COINGECKO -> {
+            if (instrument.product == ProductType.DOMINANCE) {
+                emptyList()
+            } else {
+                val cg = if (endTimeMs == null && timeframe.ms >= 30 * 60_000L && limit <= 180) {
+                    runCatching { fetchCoinGeckoCandles(instrument, timeframe, limit) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                if (cg.isNotEmpty()) {
+                    cg
+                } else {
+                    val pair = if (instrument.base.equals("USDT", ignoreCase = true)) "USDCUSDT" else "${instrument.base}USDT"
+                    fetchBinanceCandles(
+                        instrument.copy(nativeSymbol = pair, product = ProductType.SPOT),
+                        timeframe,
+                        limit,
+                        endTimeMs
+                    )
+                }
             }
         }
         ExchangeId.YAHOO, ExchangeId.FRANKFURTER -> fetchYahooCandles(instrument, timeframe, limit, endTimeMs)
@@ -1239,12 +1920,14 @@ class ExchangeApiClient {
         endTimeMs: Long? = null
     ): List<Candle> {
         val cat = if (inst.product == ProductType.SPOT) "spot" else "linear"
-        val collected = ArrayList<Candle>(limit)
+        val needsResample = tf == Timeframe.TF_3D
+        val fetchCount = if (needsResample) min(3000, limit * 3) else limit
+        val collected = ArrayList<Candle>(fetchCount)
         var cursorEnd: Long? = endTimeMs?.let { it - 1L }
-        val maxPages = ((limit + 999) / 1000).coerceIn(1, 4)
+        val maxPages = ((fetchCount + 999) / 1000).coerceIn(1, 4)
 
         for (page in 0 until maxPages) {
-            val remaining = limit - collected.size
+            val remaining = fetchCount - collected.size
             if (remaining <= 0) break
             val batchLimit = min(remaining, 1000)
             val endParam = if (cursorEnd != null) "&end=$cursorEnd" else ""
@@ -1275,7 +1958,8 @@ class ExchangeApiClient {
             if (batch.size < batchLimit || (cursorEnd != null && oldestT > cursorEnd)) break
             cursorEnd = oldestT - 1L
         }
-        return collected.distinctBy { it.t }.sortedBy { it.t }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
     }
 
     private fun fetchOkxCandles(
@@ -1332,12 +2016,15 @@ class ExchangeApiClient {
             timeZone = TimeZone.getTimeZone("UTC")
         }
         val granMs = tf.coinbaseSec.toLong() * 1000L
-        val collected = ArrayList<Candle>(limit)
+        val needsResample = tf.ms != granMs
+        val factor = max(1L, tf.ms / granMs).toInt()
+        val fetchCount = if (needsResample) min(3000, limit * factor + factor) else limit
+        val collected = ArrayList<Candle>(fetchCount)
         var cursorEnd: Long? = endTimeMs?.let { it - 1000L }
-        val maxPages = ((limit + 299) / 300).coerceIn(1, 5)
+        val maxPages = ((fetchCount + 299) / 300).coerceIn(1, 6)
 
         for (page in 0 until maxPages) {
-            if (collected.size >= limit) break
+            if (collected.size >= fetchCount) break
             val url = if (page == 0 && cursorEnd == null) {
                 "https://api.exchange.coinbase.com/products/${inst.nativeSymbol}/candles?granularity=${tf.coinbaseSec}"
             } else {
@@ -1367,7 +2054,8 @@ class ExchangeApiClient {
             if (cursorEnd != null && oldestT >= cursorEnd) break
             cursorEnd = oldestT - 1000L
         }
-        return collected.distinctBy { it.t }.sortedBy { it.t }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
     }
 
     private fun fetchDeltaCandles(
@@ -1376,26 +2064,50 @@ class ExchangeApiClient {
         limit: Int,
         endTimeMs: Long? = null
     ): List<Candle> {
-        val endSec = ((endTimeMs ?: System.currentTimeMillis()) / 1000L) - (if (endTimeMs != null) 1L else 0L)
-        val count = limit.coerceIn(50, 1500)
-        val startSec = endSec - (tf.ms / 1000L) * count
-        val raw = getJsonString("https://api.india.delta.exchange/v2/history/candles?symbol=${inst.nativeSymbol}&resolution=${tf.deltaId}&start=$startSec&end=$endSec")
-        val arr = JSONObject(raw).getJSONArray("result")
-        val out = ArrayList<Candle>(arr.length())
-        for (i in 0 until arr.length()) {
-            val r = arr.getJSONObject(i)
-            out.add(
-                Candle(
-                    t = r.getLong("time") * 1000L,
-                    o = r.getDouble("open"),
-                    h = r.getDouble("high"),
-                    l = r.getDouble("low"),
-                    c = r.getDouble("close"),
-                    v = r.optDouble("volume", 100.0)
-                )
-            )
+        val (res, baseMs) = when (tf) {
+            Timeframe.TF_12H -> "6h" to Timeframe.TF_6H.ms
+            Timeframe.TF_3D -> "1d" to Timeframe.TF_1D.ms
+            else -> tf.deltaId to tf.ms
         }
-        return out.distinctBy { it.t }.sortedBy { it.t }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(3000, limit * factor + factor) else limit
+        val collected = ArrayList<Candle>(fetchCount)
+        var cursorEndSec = ((endTimeMs ?: System.currentTimeMillis()) / 1000L) - (if (endTimeMs != null) 1L else 0L)
+        val maxPages = ((fetchCount + 1499) / 1500).coerceIn(1, 4)
+
+        for (page in 0 until maxPages) {
+            val remaining = fetchCount - collected.size
+            if (remaining <= 0) break
+            val chunk = remaining.coerceIn(50, 1500)
+            val startSec = cursorEndSec - (baseMs / 1000L) * chunk
+            val raw = getJsonString(
+                "https://api.india.delta.exchange/v2/history/candles?symbol=${inst.nativeSymbol}&resolution=$res&start=$startSec&end=$cursorEndSec"
+            )
+            val arr = JSONObject(raw).getJSONArray("result")
+            if (arr.length() == 0) break
+            val batch = ArrayList<Candle>(arr.length())
+            for (i in 0 until arr.length()) {
+                val r = arr.getJSONObject(i)
+                batch.add(
+                    Candle(
+                        t = r.getLong("time") * 1000L,
+                        o = r.getDouble("open"),
+                        h = r.getDouble("high"),
+                        l = r.getDouble("low"),
+                        c = r.getDouble("close"),
+                        v = r.optDouble("volume", 100.0)
+                    )
+                )
+            }
+            batch.sortBy { it.t }
+            collected.addAll(batch)
+            val oldestSec = batch.first().t / 1000L
+            if (batch.size < chunk || oldestSec >= cursorEndSec) break
+            cursorEndSec = oldestSec - 1L
+        }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
     }
 
     private fun fetchBingxCandles(
@@ -1406,19 +2118,23 @@ class ExchangeApiClient {
     ): List<Candle> {
         val collected = ArrayList<Candle>(limit)
         var cursorEnd: Long? = endTimeMs?.let { it - 1L }
-        val maxPages = ((limit + 999) / 1000).coerceIn(1, 3)
+        val pageCap = if (inst.product == ProductType.SPOT) 500 else 1000
+        val maxPages = ((limit + pageCap - 1) / pageCap).coerceIn(1, 5)
 
         for (page in 0 until maxPages) {
             val remaining = limit - collected.size
             if (remaining <= 0) break
-            val batchLimit = min(remaining, 1000)
+            val batchLimit = min(remaining, pageCap)
             val endParam = if (cursorEnd != null) "&endTime=$cursorEnd" else ""
-            val url = if (inst.product == ProductType.PERPETUAL) {
-                "https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${inst.nativeSymbol}&interval=${tf.binanceId}&limit=$batchLimit$endParam"
+            val urls = if (inst.product == ProductType.PERPETUAL) {
+                listOf("https://open-api.bingx.com/openApi/swap/v3/quote/klines?symbol=${inst.nativeSymbol}&interval=${tf.binanceId}&limit=$batchLimit$endParam")
             } else {
-                "https://open-api.bingx.com/openApi/spot/v2/market/kline?symbol=${inst.nativeSymbol}&interval=${tf.binanceId}&limit=$batchLimit$endParam"
+                listOf(
+                    "https://open-api.bingx.com/openApi/spot/v2/market/kline?symbol=${inst.nativeSymbol}&interval=${tf.binanceId}&limit=$batchLimit$endParam",
+                    "https://open-api.bingx.com/openApi/spot/v1/market/kline?symbol=${inst.nativeSymbol}&interval=${tf.binanceId}&limit=$batchLimit$endParam"
+                )
             }
-            val root = JSONObject(getJsonString(url))
+            val root = JSONObject(getWithFallback(urls))
             val arr = root.optJSONArray("data") ?: break
             if (arr.length() == 0) break
             val batch = ArrayList<Candle>(arr.length())
@@ -1457,26 +2173,351 @@ class ExchangeApiClient {
         return collected.distinctBy { it.t }.sortedBy { it.t }
     }
 
+    private fun fetchBitgetCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int,
+        endTimeMs: Long? = null
+    ): List<Candle> {
+        val isPerp = inst.product == ProductType.PERPETUAL
+        val (gran, baseMs) = if (isPerp) {
+            val g = when (tf) {
+                Timeframe.TF_1M -> "1m"
+                Timeframe.TF_3M -> "3m"
+                Timeframe.TF_5M -> "5m"
+                Timeframe.TF_15M -> "15m"
+                Timeframe.TF_30M -> "30m"
+                Timeframe.TF_1H -> "1H"
+                Timeframe.TF_2H -> "2H"
+                Timeframe.TF_4H -> "4H"
+                Timeframe.TF_6H -> "6H"
+                Timeframe.TF_12H -> "12H"
+                Timeframe.TF_1D -> "1D"
+                Timeframe.TF_3D -> "3D"
+                Timeframe.TF_1W -> "1W"
+            }
+            g to tf.ms
+        } else {
+            val g = when (tf) {
+                Timeframe.TF_1M -> "1min"
+                Timeframe.TF_3M -> "3min"
+                Timeframe.TF_5M -> "5min"
+                Timeframe.TF_15M -> "15min"
+                Timeframe.TF_30M -> "30min"
+                Timeframe.TF_1H, Timeframe.TF_2H -> "1h"
+                Timeframe.TF_4H -> "4h"
+                Timeframe.TF_6H -> "6h"
+                Timeframe.TF_12H -> "12h"
+                Timeframe.TF_1D -> "1day"
+                Timeframe.TF_3D -> "3day"
+                Timeframe.TF_1W -> "1week"
+            }
+            g to (if (tf == Timeframe.TF_2H) Timeframe.TF_1H.ms else tf.ms)
+        }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(3000, limit * factor + factor) else limit
+        val collected = ArrayList<Candle>(fetchCount)
+        var cursorEnd: Long? = endTimeMs
+        val maxPages = ((fetchCount + 199) / 200).coerceIn(1, 8)
+
+        for (page in 0 until maxPages) {
+            val remaining = fetchCount - collected.size
+            if (remaining <= 0) break
+            val useHistory = cursorEnd != null
+            val batchLimit = min(remaining, if (useHistory) 200 else 1000)
+            val url = if (isPerp) {
+                if (!useHistory) {
+                    "https://api.bitget.com/api/v2/mix/market/candles?symbol=${inst.nativeSymbol}&productType=USDT-FUTURES&granularity=$gran&limit=$batchLimit"
+                } else {
+                    "https://api.bitget.com/api/v2/mix/market/history-candles?symbol=${inst.nativeSymbol}&productType=USDT-FUTURES&granularity=$gran&endTime=$cursorEnd&limit=$batchLimit"
+                }
+            } else {
+                if (!useHistory) {
+                    "https://api.bitget.com/api/v2/spot/market/candles?symbol=${inst.nativeSymbol}&granularity=$gran&limit=$batchLimit"
+                } else {
+                    "https://api.bitget.com/api/v2/spot/market/history-candles?symbol=${inst.nativeSymbol}&granularity=$gran&endTime=$cursorEnd&limit=$batchLimit"
+                }
+            }
+            val root = JSONObject(getJsonString(url))
+            if (root.optString("code") != "00000") break
+            val arr = root.optJSONArray("data") ?: break
+            if (arr.length() == 0) break
+            val batch = ArrayList<Candle>(arr.length())
+            for (i in 0 until arr.length()) {
+                val r = arr.getJSONArray(i)
+                val ts = r.getString(0).toLongOrNull() ?: continue
+                val o = r.getString(1).toDoubleOrNull() ?: continue
+                val h = r.getString(2).toDoubleOrNull() ?: continue
+                val l = r.getString(3).toDoubleOrNull() ?: continue
+                val c = r.getString(4).toDoubleOrNull() ?: continue
+                val v = r.optString(5, "0").toDoubleOrNull() ?: 0.0
+                if (endTimeMs == null || ts < endTimeMs) {
+                    batch.add(Candle(ts, o, h, l, c, v))
+                }
+            }
+            if (batch.isEmpty()) break
+            batch.sortBy { it.t }
+            collected.addAll(batch)
+            val oldestT = batch.first().t
+            if (batch.size < batchLimit || (cursorEnd != null && oldestT >= cursorEnd)) break
+            cursorEnd = oldestT - 1L
+        }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+    }
+
+    private fun fetchUpbitCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int,
+        endTimeMs: Long? = null
+    ): List<Candle> {
+        val (path, baseMs) = when (tf) {
+            Timeframe.TF_1M -> "minutes/1" to Timeframe.TF_1M.ms
+            Timeframe.TF_3M -> "minutes/3" to Timeframe.TF_3M.ms
+            Timeframe.TF_5M -> "minutes/5" to Timeframe.TF_5M.ms
+            Timeframe.TF_15M -> "minutes/15" to Timeframe.TF_15M.ms
+            Timeframe.TF_30M -> "minutes/30" to Timeframe.TF_30M.ms
+            Timeframe.TF_1H, Timeframe.TF_2H, Timeframe.TF_6H, Timeframe.TF_12H -> "minutes/60" to Timeframe.TF_1H.ms
+            Timeframe.TF_4H -> "minutes/240" to Timeframe.TF_4H.ms
+            Timeframe.TF_1D, Timeframe.TF_3D -> "days" to Timeframe.TF_1D.ms
+            Timeframe.TF_1W -> "weeks" to Timeframe.TF_1W.ms
+        }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(2400, limit * factor + factor) else limit
+        val isoQueryFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val isoParseFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val baseHost = if (inst.quote.equals("SGD", ignoreCase = true)) {
+            "https://sg-api.upbit.com"
+        } else {
+            "https://api.upbit.com"
+        }
+
+        val collected = ArrayList<Candle>(fetchCount)
+        var cursorEndMs: Long? = endTimeMs
+        val maxPages = ((fetchCount + 199) / 200).coerceIn(1, 8)
+        for (page in 0 until maxPages) {
+            val remaining = fetchCount - collected.size
+            if (remaining <= 0) break
+            val batchLimit = min(remaining, 200)
+            val toParam = if (cursorEndMs != null) {
+                "&to=${java.net.URLEncoder.encode(isoQueryFmt.format(Date(cursorEndMs)), "UTF-8")}"
+            } else ""
+            val url = "$baseHost/v1/candles/$path?market=${inst.nativeSymbol}&count=$batchLimit$toParam"
+            val arr = JSONArray(getJsonString(url))
+            if (arr.length() == 0) break
+            val batch = ArrayList<Candle>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val utcStr = o.optString("candle_date_time_utc")
+                val tMs = runCatching { isoParseFmt.parse(utcStr)?.time }.getOrNull()
+                    ?: continue
+                val open = o.optDouble("opening_price", Double.NaN)
+                val high = o.optDouble("high_price", Double.NaN)
+                val low = o.optDouble("low_price", Double.NaN)
+                val close = o.optDouble("trade_price", Double.NaN)
+                val vol = o.optDouble("candle_acc_trade_volume", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                if (!open.isFinite() || !high.isFinite() || !low.isFinite() || !close.isFinite()) continue
+                if (endTimeMs == null || tMs < endTimeMs) {
+                    batch.add(Candle(tMs, open, high, low, close, vol))
+                }
+            }
+            if (batch.isEmpty()) break
+            batch.sortBy { it.t }
+            collected.addAll(batch)
+            val oldestT = batch.first().t
+            if (batch.size < batchLimit || (cursorEndMs != null && oldestT >= cursorEndMs)) break
+            cursorEndMs = oldestT - 1000L
+        }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+    }
+
+    private fun fetchKucoinCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int,
+        endTimeMs: Long? = null
+    ): List<Candle> {
+        if (inst.product == ProductType.PERPETUAL) {
+            val (granMin, baseMs) = when (tf) {
+                Timeframe.TF_1M -> 1 to Timeframe.TF_1M.ms
+                Timeframe.TF_3M -> 1 to Timeframe.TF_1M.ms
+                Timeframe.TF_5M -> 5 to Timeframe.TF_5M.ms
+                Timeframe.TF_15M -> 15 to Timeframe.TF_15M.ms
+                Timeframe.TF_30M -> 30 to Timeframe.TF_30M.ms
+                Timeframe.TF_1H -> 60 to Timeframe.TF_1H.ms
+                Timeframe.TF_2H -> 120 to Timeframe.TF_2H.ms
+                Timeframe.TF_4H -> 240 to Timeframe.TF_4H.ms
+                Timeframe.TF_6H -> 120 to Timeframe.TF_2H.ms
+                Timeframe.TF_12H -> 720 to Timeframe.TF_12H.ms
+                Timeframe.TF_1D, Timeframe.TF_3D -> 1440 to Timeframe.TF_1D.ms
+                Timeframe.TF_1W -> 10080 to Timeframe.TF_1W.ms
+            }
+            val needsResample = baseMs != tf.ms
+            val factor = max(1L, tf.ms / baseMs).toInt()
+            val fetchCount = if (needsResample) min(2400, limit * factor + factor) else limit
+            val collected = ArrayList<Candle>(fetchCount)
+            var cursorEndMs = endTimeMs ?: System.currentTimeMillis()
+            val maxPages = ((fetchCount + 199) / 200).coerceIn(1, 8)
+            for (page in 0 until maxPages) {
+                val remaining = fetchCount - collected.size
+                if (remaining <= 0) break
+                val batchBars = min(remaining, 200)
+                val fromMs = cursorEndMs - batchBars.toLong() * baseMs
+                val raw = getJsonString(
+                    "https://api-futures.kucoin.com/api/v1/kline/query?symbol=${inst.nativeSymbol}&granularity=$granMin&from=$fromMs&to=$cursorEndMs"
+                )
+                val arr = JSONObject(raw).optJSONArray("data") ?: break
+                if (arr.length() == 0) break
+                val batch = ArrayList<Candle>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val r = arr.getJSONArray(i)
+                    val tRaw = r.optLong(0, 0L)
+                    val tMs = if (tRaw in 1L..9_999_999_999L) tRaw * 1000L else tRaw
+                    val open = r.optDouble(1, Double.NaN).takeIf { it.isFinite() }
+                        ?: r.optString(1).toDoubleOrNull() ?: continue
+                    val high = r.optDouble(2, Double.NaN).takeIf { it.isFinite() }
+                        ?: r.optString(2).toDoubleOrNull() ?: continue
+                    val low = r.optDouble(3, Double.NaN).takeIf { it.isFinite() }
+                        ?: r.optString(3).toDoubleOrNull() ?: continue
+                    val close = r.optDouble(4, Double.NaN).takeIf { it.isFinite() }
+                        ?: r.optString(4).toDoubleOrNull() ?: continue
+                    val vol = r.optDouble(5, Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+                        ?: r.optString(5, "0").toDoubleOrNull() ?: 0.0
+                    if (endTimeMs == null || tMs < endTimeMs) {
+                        batch.add(Candle(tMs, open, high, low, close, vol))
+                    }
+                }
+                if (batch.isEmpty()) break
+                batch.sortBy { it.t }
+                collected.addAll(batch)
+                val oldestT = batch.first().t
+                if (oldestT >= cursorEndMs) break
+                cursorEndMs = oldestT - 1L
+            }
+            val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+            return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+        } else {
+            val (typeStr, baseMs) = when (tf) {
+                Timeframe.TF_1M -> "1min" to Timeframe.TF_1M.ms
+                Timeframe.TF_3M -> "3min" to Timeframe.TF_3M.ms
+                Timeframe.TF_5M -> "5min" to Timeframe.TF_5M.ms
+                Timeframe.TF_15M -> "15min" to Timeframe.TF_15M.ms
+                Timeframe.TF_30M -> "30min" to Timeframe.TF_30M.ms
+                Timeframe.TF_1H -> "1hour" to Timeframe.TF_1H.ms
+                Timeframe.TF_2H -> "2hour" to Timeframe.TF_2H.ms
+                Timeframe.TF_4H -> "4hour" to Timeframe.TF_4H.ms
+                Timeframe.TF_6H -> "6hour" to Timeframe.TF_6H.ms
+                Timeframe.TF_12H -> "12hour" to Timeframe.TF_12H.ms
+                Timeframe.TF_1D, Timeframe.TF_3D -> "1day" to Timeframe.TF_1D.ms
+                Timeframe.TF_1W -> "1week" to Timeframe.TF_1W.ms
+            }
+            val needsResample = baseMs != tf.ms
+            val factor = max(1L, tf.ms / baseMs).toInt()
+            val fetchCount = if (needsResample) min(3000, limit * factor + factor) else limit
+            val collected = ArrayList<Candle>(fetchCount)
+            var cursorEndSec = (endTimeMs ?: System.currentTimeMillis()) / 1000L
+            val maxPages = ((fetchCount + 1499) / 1500).coerceIn(1, 3)
+            for (page in 0 until maxPages) {
+                val remaining = fetchCount - collected.size
+                if (remaining <= 0) break
+                val batchBars = min(remaining, 1500)
+                val startSec = cursorEndSec - batchBars.toLong() * (baseMs / 1000L)
+                val raw = getJsonString(
+                    "https://api.kucoin.com/api/v1/market/candles?symbol=${inst.nativeSymbol}&type=$typeStr&startAt=$startSec&endAt=$cursorEndSec"
+                )
+                val arr = JSONObject(raw).optJSONArray("data") ?: break
+                if (arr.length() == 0) break
+                val batch = ArrayList<Candle>(arr.length())
+                for (i in arr.length() - 1 downTo 0) {
+                    val r = arr.getJSONArray(i)
+                    val tMs = r.getString(0).toLong() * 1000L
+                    val open = r.getString(1).toDouble()
+                    val close = r.getString(2).toDouble()
+                    val high = r.getString(3).toDouble()
+                    val low = r.getString(4).toDouble()
+                    val vol = r.optString(5, "0").toDoubleOrNull() ?: 0.0
+                    if (endTimeMs == null || tMs < endTimeMs) {
+                        batch.add(Candle(tMs, open, high, low, close, vol))
+                    }
+                }
+                if (batch.isEmpty()) break
+                batch.sortBy { it.t }
+                collected.addAll(batch)
+                val oldestSec = batch.first().t / 1000L
+                if (oldestSec >= cursorEndSec) break
+                cursorEndSec = oldestSec - 1L
+            }
+            val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+            return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+        }
+    }
+
     private fun fetchCoinDcxCandles(
         inst: MarketInstrument,
         tf: Timeframe,
         limit: Int,
         endTimeMs: Long? = null
     ): List<Candle> {
-        val interval = when (tf) {
-            Timeframe.TF_1M -> "1m"
-            Timeframe.TF_3M, Timeframe.TF_5M -> "5m"
-            Timeframe.TF_15M -> "15m"
-            Timeframe.TF_30M -> "30m"
-            Timeframe.TF_1H -> "1h"
-            Timeframe.TF_2H -> "2h"
-            Timeframe.TF_4H -> "4h"
-            Timeframe.TF_6H, Timeframe.TF_12H -> "6h"
-            Timeframe.TF_1D -> "1d"
-            Timeframe.TF_3D -> "3d"
-            Timeframe.TF_1W -> "1w"
+        if (inst.product == ProductType.PERPETUAL) {
+            val (res, baseMs) = when (tf) {
+                Timeframe.TF_1M, Timeframe.TF_3M -> "1" to Timeframe.TF_1M.ms
+                Timeframe.TF_5M -> "5" to Timeframe.TF_5M.ms
+                Timeframe.TF_15M -> "15" to Timeframe.TF_15M.ms
+                Timeframe.TF_30M -> "30" to Timeframe.TF_30M.ms
+                Timeframe.TF_1H, Timeframe.TF_2H, Timeframe.TF_6H, Timeframe.TF_12H -> "60" to Timeframe.TF_1H.ms
+                Timeframe.TF_4H -> "240" to Timeframe.TF_4H.ms
+                Timeframe.TF_1D, Timeframe.TF_3D -> "1D" to Timeframe.TF_1D.ms
+                Timeframe.TF_1W -> "1W" to Timeframe.TF_1W.ms
+            }
+            val needsResample = baseMs != tf.ms
+            val factor = max(1L, tf.ms / baseMs).toInt()
+            val fetchCount = if (needsResample) min(3000, limit * factor + factor) else limit
+            val pairCandidates = listOf(inst.nativeSymbol, "B-${inst.base}_${inst.quote}").distinct()
+            val endSec = ((endTimeMs ?: System.currentTimeMillis()) / 1000L) - (if (endTimeMs != null) 1L else 0L)
+            val startSec = endSec - (baseMs / 1000L) * fetchCount.coerceIn(50, 2000)
+
+            for (pair in pairCandidates) {
+                val parsed = runCatching {
+                    val raw = getJsonString(
+                        "https://public.coindcx.com/market_data/candlesticks?pair=$pair&from=$startSec&to=$endSec&resolution=$res&pcode=f"
+                    )
+                    val arr = if (raw.trim().startsWith("[")) {
+                        JSONArray(raw)
+                    } else {
+                        JSONObject(raw).optJSONArray("data") ?: JSONArray()
+                    }
+                    parseCoinDcxCandleArray(arr, endTimeMs)
+                }.getOrDefault(emptyList())
+                if (parsed.isNotEmpty()) {
+                    return if (needsResample) resampleCandles(parsed, tf.ms).takeLast(limit) else parsed
+                }
+            }
         }
-        val batchLimit = limit.coerceIn(50, 1000)
+
+        val (interval, baseMs) = when (tf) {
+            Timeframe.TF_1M, Timeframe.TF_3M -> "1m" to Timeframe.TF_1M.ms
+            Timeframe.TF_5M -> "5m" to Timeframe.TF_5M.ms
+            Timeframe.TF_15M -> "15m" to Timeframe.TF_15M.ms
+            Timeframe.TF_30M -> "30m" to Timeframe.TF_30M.ms
+            Timeframe.TF_1H -> "1h" to Timeframe.TF_1H.ms
+            Timeframe.TF_2H -> "2h" to Timeframe.TF_2H.ms
+            Timeframe.TF_4H -> "4h" to Timeframe.TF_4H.ms
+            Timeframe.TF_6H, Timeframe.TF_12H -> "6h" to Timeframe.TF_6H.ms
+            Timeframe.TF_1D, Timeframe.TF_3D -> "1d" to Timeframe.TF_1D.ms
+            Timeframe.TF_1W -> "1w" to Timeframe.TF_1W.ms
+        }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(2400, limit * factor + factor) else limit
+        val batchLimit = fetchCount.coerceIn(50, 1000)
         val pairCandidates = if (inst.product == ProductType.PERPETUAL) {
             listOf(inst.nativeSymbol, "B-${inst.base}_${inst.quote}")
         } else if (inst.quote.equals("INR", ignoreCase = true)) {
@@ -1484,12 +2525,20 @@ class ExchangeApiClient {
         } else {
             listOf("B-${inst.base}_${inst.quote}", "KC-${inst.base}_${inst.quote}", "HB-${inst.base}_${inst.quote}")
         }
-        val endParam = if (endTimeMs != null) "&endTime=${endTimeMs - 1L}" else ""
-        val urls = pairCandidates.distinct().map { pair ->
-            "https://public.coindcx.com/market_data/candles?pair=$pair&interval=$interval&limit=$batchLimit$endParam"
+        val endMs = (endTimeMs ?: System.currentTimeMillis()) - (if (endTimeMs != null) 1L else 0L)
+        val startMs = endMs - baseMs * batchLimit
+        val urls = pairCandidates.distinct().flatMap { pair ->
+            listOf(
+                "https://public.coindcx.com/market_data/candles?pair=$pair&interval=$interval&startTime=$startMs&endTime=$endMs&limit=$batchLimit",
+                "https://public.coindcx.com/market_data/candles?pair=$pair&interval=$interval&limit=$batchLimit&endTime=$endMs"
+            )
         }
         val raw = getWithFallback(urls)
-        val arr = JSONArray(raw)
+        val out = parseCoinDcxCandleArray(JSONArray(raw), endTimeMs)
+        return if (needsResample) resampleCandles(out, tf.ms).takeLast(limit) else out
+    }
+
+    private fun parseCoinDcxCandleArray(arr: JSONArray, endTimeMs: Long?): List<Candle> {
         val out = ArrayList<Candle>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
@@ -1515,11 +2564,19 @@ class ExchangeApiClient {
         limit: Int,
         endTimeMs: Long? = null
     ): List<Candle> {
+        val (interval, baseMs) = when (tf) {
+            Timeframe.TF_3M -> "1m" to Timeframe.TF_1M.ms
+            Timeframe.TF_3D -> "1d" to Timeframe.TF_1D.ms
+            else -> tf.binanceId to tf.ms
+        }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(2400, limit * factor + factor) else limit
         val sym = inst.nativeSymbol.lowercase(Locale.US)
-        val batchLimit = limit.coerceIn(50, 1000)
+        val batchLimit = fetchCount.coerceIn(50, 1000)
         val endParam = if (endTimeMs != null) "&endTime=${(endTimeMs / 1000L) - 1L}" else ""
         val raw = getJsonString(
-            "https://api.wazirx.com/sapi/v1/klines?symbol=$sym&interval=${tf.binanceId}&limit=$batchLimit$endParam"
+            "https://api.wazirx.com/sapi/v1/klines?symbol=$sym&interval=$interval&limit=$batchLimit$endParam"
         )
         val arr = JSONArray(raw)
         val out = ArrayList<Candle>(arr.length())
@@ -1540,7 +2597,247 @@ class ExchangeApiClient {
                 out.add(Candle(tMs, open, high, low, close, vol))
             }
         }
-        return out.distinctBy { it.t }.sortedBy { it.t }
+        val sorted = out.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+    }
+
+    private fun fetchCoinSwitchCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int,
+        endTimeMs: Long? = null
+    ): List<Candle> {
+        val intervalMin = when (tf) {
+            Timeframe.TF_1M, Timeframe.TF_3M -> "1"
+            Timeframe.TF_5M -> "5"
+            Timeframe.TF_15M -> "15"
+            Timeframe.TF_30M -> "30"
+            Timeframe.TF_1H, Timeframe.TF_2H -> "60"
+            Timeframe.TF_4H, Timeframe.TF_6H, Timeframe.TF_12H -> "240"
+            Timeframe.TF_1D, Timeframe.TF_3D -> "1440"
+            Timeframe.TF_1W -> "10080"
+        }
+        val baseMs = intervalMin.toLong() * 60_000L
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(2000, limit * factor + factor) else limit
+        val endMs = (endTimeMs ?: System.currentTimeMillis()) - (if (endTimeMs != null) 1L else 0L)
+        val startMs = endMs - baseMs * fetchCount.coerceIn(50, 1000)
+        val pair = "${inst.base}/${inst.quote}"
+        val encodedPair = java.net.URLEncoder.encode(pair, "UTF-8")
+        val urls = if (inst.product == ProductType.PERPETUAL) {
+            listOf(
+                "https://coinswitch.co/trade/api/v2/futures/klines?symbol=$encodedPair&exchange=EXCHANGE_2&interval=$intervalMin&start_time=$startMs&end_time=$endMs",
+                "https://coinswitch.co/trade/api/v2/futures/klines?symbol=${inst.nativeSymbol}&exchange=EXCHANGE_2&interval=$intervalMin&start_time=$startMs&end_time=$endMs"
+            )
+        } else {
+            listOf(
+                "https://coinswitch.co/trade/api/v2/candles?symbol=$encodedPair&exchange=coinswitchx&interval=$intervalMin&start_time=$startMs&end_time=$endMs",
+                "https://coinswitch.co/trade/api/v2/candles?symbol=${inst.nativeSymbol}&exchange=coinswitchx&interval=$intervalMin&start_time=$startMs&end_time=$endMs"
+            )
+        }
+        val raw = getWithFallback(urls)
+        val root = JSONObject(raw)
+        val arr = root.optJSONArray("data") ?: return emptyList()
+        val out = ArrayList<Candle>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val tRaw = o.optLong("start_time", o.optLong("time", o.optLong("t", 0L)))
+            val tMs = if (tRaw in 1L..9_999_999_999L) tRaw * 1000L else tRaw
+            val open = o.optString("o").toDoubleOrNull() ?: o.optDouble("open", Double.NaN)
+            val high = o.optString("h").toDoubleOrNull() ?: o.optDouble("high", Double.NaN)
+            val low = o.optString("l").toDoubleOrNull() ?: o.optDouble("low", Double.NaN)
+            val close = o.optString("c").toDoubleOrNull() ?: o.optDouble("close", Double.NaN)
+            val vol = o.optString("volume").toDoubleOrNull() ?: o.optDouble("volume", 0.0)
+            if (tMs <= 0L || !open.isFinite() || !high.isFinite() || !low.isFinite() || !close.isFinite()) continue
+            if (endTimeMs == null || tMs < endTimeMs) {
+                out.add(Candle(tMs, open, high, low, close, vol.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0))
+            }
+        }
+        val sorted = out.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+    }
+
+    private fun fetchZebPayCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int,
+        endTimeMs: Long? = null
+    ): List<Candle> {
+        val (zebTf, baseMs) = if (tf == Timeframe.TF_3D) {
+            "1d" to Timeframe.TF_1D.ms
+        } else {
+            tf.binanceId to tf.ms
+        }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(2400, limit * factor + factor) else limit
+        val sym = inst.nativeSymbol.replace("-", "").replace("_", "").uppercase(Locale.US)
+        val collected = ArrayList<Candle>(fetchCount)
+        var untilMs = (endTimeMs ?: System.currentTimeMillis()) - (if (endTimeMs != null) 1L else 0L)
+        val maxPages = ((fetchCount + 999) / 1000).coerceIn(1, 3)
+
+        for (page in 0 until maxPages) {
+            val remaining = fetchCount - collected.size
+            if (remaining <= 0) break
+            val batchLimit = min(remaining, 1000)
+            val sinceMs = untilMs - baseMs * batchLimit.toLong()
+            val bodyJson = JSONObject().apply {
+                put("symbol", sym)
+                put("timeframe", zebTf)
+                put("since", sinceMs)
+                put("until", untilMs)
+                put("limit", batchLimit)
+            }.toString()
+            val raw = postJsonString("https://futuresbe.zebpay.com/api/v1/market/klines", bodyJson)
+            val root = JSONObject(raw)
+            val dataObj = root.optJSONObject("data")
+            val arr = root.optJSONArray("data")
+                ?: dataObj?.optJSONArray("klines")
+                ?: dataObj?.optJSONArray("candles")
+                ?: break
+            if (arr.length() == 0) break
+            val batch = ArrayList<Candle>(arr.length())
+            for (i in 0 until arr.length()) {
+                val item = arr.get(i)
+                if (item is JSONArray && item.length() >= 5) {
+                    val tRaw = item.getLong(0)
+                    val tMs = if (tRaw in 1L..9_999_999_999L) tRaw * 1000L else tRaw
+                    val open = item.getDouble(1)
+                    val high = item.getDouble(2)
+                    val low = item.getDouble(3)
+                    val close = item.getDouble(4)
+                    val vol = item.optDouble(5, 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                    if (endTimeMs == null || tMs < endTimeMs) {
+                        batch.add(Candle(tMs, open, high, low, close, vol))
+                    }
+                } else if (item is JSONObject) {
+                    val tRaw = item.optLong("startTime", item.optLong("time", 0L))
+                    val tMs = if (tRaw in 1L..9_999_999_999L) tRaw * 1000L else tRaw
+                    val open = item.optDouble("open", Double.NaN)
+                    val high = item.optDouble("high", Double.NaN)
+                    val low = item.optDouble("low", Double.NaN)
+                    val close = item.optDouble("close", Double.NaN)
+                    val vol = item.optDouble("volume", 0.0)
+                    if (tMs > 0L && open.isFinite() && high.isFinite() && low.isFinite() && close.isFinite()) {
+                        if (endTimeMs == null || tMs < endTimeMs) {
+                            batch.add(Candle(tMs, open, high, low, close, vol.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0))
+                        }
+                    }
+                }
+            }
+            if (batch.isEmpty()) break
+            batch.sortBy { it.t }
+            collected.addAll(batch)
+            val oldestT = batch.first().t
+            if (batch.size < batchLimit || oldestT >= untilMs) break
+            untilMs = oldestT - 1L
+        }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+    }
+
+    private fun fetchMudrexCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int,
+        endTimeMs: Long? = null
+    ): List<Candle> {
+        val (agg, baseMs) = when (tf) {
+            Timeframe.TF_1M -> "1m" to Timeframe.TF_1M.ms
+            Timeframe.TF_3M -> "3t" to Timeframe.TF_3M.ms
+            Timeframe.TF_5M -> "5t" to Timeframe.TF_5M.ms
+            Timeframe.TF_15M -> "15t" to Timeframe.TF_15M.ms
+            Timeframe.TF_30M -> "30t" to Timeframe.TF_30M.ms
+            Timeframe.TF_1H, Timeframe.TF_2H -> "1h" to Timeframe.TF_1H.ms
+            Timeframe.TF_4H -> "4h" to Timeframe.TF_4H.ms
+            Timeframe.TF_6H -> "6h" to Timeframe.TF_6H.ms
+            Timeframe.TF_12H -> "12h" to Timeframe.TF_12H.ms
+            Timeframe.TF_1D, Timeframe.TF_3D -> "1d" to Timeframe.TF_1D.ms
+            Timeframe.TF_1W -> "1w" to Timeframe.TF_1W.ms
+        }
+        val needsResample = baseMs != tf.ms
+        val factor = max(1L, tf.ms / baseMs).toInt()
+        val fetchCount = if (needsResample) min(2400, limit * factor + factor) else limit
+        val pair = "${inst.base}/${inst.quote ?: "USDT"}"
+        val collected = ArrayList<Candle>(fetchCount)
+        var cursorEndSec = ((endTimeMs ?: System.currentTimeMillis()) / 1000L) - (if (endTimeMs != null) 1L else 0L)
+        val maxPages = ((fetchCount + 1439) / 1440).coerceIn(1, 3)
+
+        for (page in 0 until maxPages) {
+            val remaining = fetchCount - collected.size
+            if (remaining <= 0) break
+            val batchBars = min(remaining, 1440)
+            val startSec = cursorEndSec - batchBars.toLong() * (baseMs / 1000L)
+            val raw = getJsonString(
+                "https://trade.mudrex.com/fapi/v1/price/kline?assets=$pair&aggregation=$agg&start_time=$startSec&end_time=$cursorEndSec"
+            )
+            val ticks = JSONObject(raw)
+                .optJSONObject("data")
+                ?.optJSONObject("asset_ticks") ?: break
+            val arr = ticks.optJSONArray(pair.lowercase(Locale.US))
+                ?: ticks.optJSONArray(pair)
+                ?: break
+            if (arr.length() == 0) break
+            val batch = ArrayList<Candle>(arr.length())
+            for (i in 0 until arr.length()) {
+                val r = arr.getJSONArray(i)
+                val tRaw = r.optLong(0, 0L)
+                val tMs = if (tRaw in 1L..9_999_999_999L) tRaw * 1000L else tRaw
+                val open = r.optDouble(1, Double.NaN)
+                val high = r.optDouble(2, Double.NaN)
+                val low = r.optDouble(3, Double.NaN)
+                val close = r.optDouble(4, Double.NaN)
+                val vol = r.optDouble(5, 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                if (tMs > 0L && open.isFinite() && high.isFinite() && low.isFinite() && close.isFinite()) {
+                    if (endTimeMs == null || tMs < endTimeMs) {
+                        batch.add(Candle(tMs, open, high, low, close, vol))
+                    }
+                }
+            }
+            if (batch.isEmpty()) break
+            batch.sortBy { it.t }
+            collected.addAll(batch)
+            val oldestSec = batch.first().t / 1000L
+            if (batch.size < batchBars || oldestSec >= cursorEndSec) break
+            cursorEndSec = oldestSec - 1L
+        }
+        val sorted = collected.distinctBy { it.t }.sortedBy { it.t }
+        return if (needsResample) resampleCandles(sorted, tf.ms).takeLast(limit) else sorted
+    }
+
+    private fun fetchCoinGeckoCandles(
+        inst: MarketInstrument,
+        tf: Timeframe,
+        limit: Int
+    ): List<Candle> {
+        val coinId = inst.nativeSymbol.lowercase(Locale.US)
+        if (coinId.isEmpty()) return emptyList()
+        val days = when {
+            tf.ms <= 30 * 60_000L -> "1"
+            tf.ms <= 4 * 3_600_000L -> "30"
+            else -> "365"
+        }
+        val raw = getJsonString("https://api.coingecko.com/api/v3/coins/$coinId/ohlc?vs_currency=usd&days=$days")
+        val arr = JSONArray(raw)
+        val out = ArrayList<Candle>(arr.length())
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONArray(i)
+            val tMs = r.getLong(0)
+            val open = r.getDouble(1)
+            val high = r.getDouble(2)
+            val low = r.getDouble(3)
+            val close = r.getDouble(4)
+            if (tMs > 0L && open.isFinite() && high.isFinite() && low.isFinite() && close.isFinite()) {
+                out.add(Candle(tMs, open, high, low, close, 0.0))
+            }
+        }
+        val sorted = out.distinctBy { it.t }.sortedBy { it.t }
+        return if (tf.ms > 4 * 3_600_000L) {
+            resampleCandles(sorted, tf.ms).takeLast(limit)
+        } else {
+            sorted.takeLast(limit)
+        }
     }
 
     private fun fetchYahooCandles(

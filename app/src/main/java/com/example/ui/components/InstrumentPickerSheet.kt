@@ -272,14 +272,19 @@ fun InstrumentPickerSheet(
                         ExchangeId.BINANCE,
                         ExchangeId.BYBIT,
                         ExchangeId.BINGX,
-                        ExchangeId.COINDCX,
-                        ExchangeId.DELTA,
-                        ExchangeId.ZEBPAY,
-                        ExchangeId.COINSWITCH,
-                        ExchangeId.WAZIRX,
+                        ExchangeId.BITGET,
+                        ExchangeId.UPBIT,
                         ExchangeId.OKX,
-                        ExchangeId.COINBASE,
-                        ExchangeId.COINGECKO
+                        ExchangeId.KUCOIN,
+                        ExchangeId.COINDCX,
+                        ExchangeId.COINSWITCH,
+                        ExchangeId.DELTA,
+                        ExchangeId.WAZIRX,
+                        ExchangeId.ZEBPAY,
+                        ExchangeId.MUDREX,
+                        ExchangeId.COINMARKETCAP,
+                        ExchangeId.COINGECKO,
+                        ExchangeId.COINBASE
                     ).forEach { ex ->
                         FilterChipPill(ex.label, sourceFilter == ex) { sourceFilter = ex }
                     }

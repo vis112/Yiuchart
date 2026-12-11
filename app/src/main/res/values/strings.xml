@@ -10,4 +10,5 @@
     <string name="disclaimer_signals">Signals are generated on this device from trend, momentum and breakout rules (EMA, RSI, MACD, 20-bar range). They are educational, not financial advice.</string>
     <string name="disclaimer_prices">Prices come straight from each exchange\'s public API. If a source is slow, blocked or missing an instrument, the row says so — values are never estimated or carried over from an earlier session.</string>
     <string name="disclaimer_about">Prices come from public exchange endpoints; when a feed is unreachable YouChart falls back to simulated data and says so. Nothing here is financial advice.</string>
+    <string name="chart_go_to_live_cd">Return chart to latest live candle</string>
 </resources>

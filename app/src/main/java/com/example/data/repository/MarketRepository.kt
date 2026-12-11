@@ -130,8 +130,104 @@ class MarketRepository(
     }
 
     fun getInstrument(key: String): MarketInstrument? {
-        return _instruments.value[key]
-            ?: ExchangeCatalogData.defaultInstruments.find { it.key == key }
+        _instruments.value[key]?.let { return it }
+        ExchangeCatalogData.defaultInstruments.find { it.key == key }?.let { return it }
+        return reconstructInstrument(key)?.also { reconstructed ->
+            _instruments.update { existing ->
+                if (existing.containsKey(key)) existing else existing + (key to reconstructed)
+            }
+            val feedId = reconstructed.feedId
+            if (_feeds.value[feedId]?.status == FeedStatus.IDLE) {
+                scope.launch { refreshFeed(feedId) }
+            }
+        }
+    }
+
+    private fun reconstructInstrument(key: String): MarketInstrument? {
+        val parts = key.split(":", limit = 3)
+        if (parts.size != 3) return null
+        val sourceId = parts[0]
+        val productId = parts[1]
+        val native = parts[2]
+        if (native.isBlank()) return null
+        val feedId = "$sourceId:$productId"
+        val def = ExchangeCatalogData.feedDefinitions.find { it.id == feedId } ?: return null
+        val (base, quote) = parseBaseQuote(def.source, def.product, native)
+        val displaySym = if (def.product == com.example.model.ProductType.OPTIONS || def.product == com.example.model.ProductType.DOMINANCE) {
+            native
+        } else if (quote != null) {
+            "$base/$quote"
+        } else {
+            base
+        }
+        return MarketInstrument(
+            key = key,
+            feedId = feedId,
+            source = def.source,
+            product = def.product,
+            category = def.category,
+            symbol = displaySym,
+            nativeSymbol = native,
+            base = base,
+            quote = quote,
+            name = "$base ${def.product.label}",
+            decimals = 2,
+            refPrice = 100.0
+        )
+    }
+
+    private fun parseBaseQuote(
+        source: com.example.model.ExchangeId,
+        product: com.example.model.ProductType,
+        native: String
+    ): Pair<String, String?> {
+        if (product == com.example.model.ProductType.DOMINANCE) {
+            return native.removeSuffix(".D") to "%"
+        }
+        if (source == com.example.model.ExchangeId.UPBIT && native.contains("-")) {
+            val p = native.split("-", limit = 2)
+            return p[1].uppercase() to p[0].uppercase()
+        }
+        if (source == com.example.model.ExchangeId.OKX && native.contains("-")) {
+            val p = native.split("-")
+            if (p.size >= 2) return p[0].uppercase() to p[1].uppercase()
+        }
+        if (source == com.example.model.ExchangeId.COINDCX) {
+            val clean = native.removePrefix("B-").removePrefix("I-").removePrefix("KC-").removePrefix("HB-")
+            if (clean.contains("_")) {
+                val p = clean.split("_", limit = 2)
+                return p[0].uppercase() to p[1].uppercase()
+            }
+        }
+        if (source == com.example.model.ExchangeId.KUCOIN && product == com.example.model.ProductType.PERPETUAL) {
+            val upper = native.uppercase().removeSuffix("M")
+            val quotes = listOf("USDT", "USDC", "USD")
+            for (q in quotes) {
+                if (upper.endsWith(q) && upper.length > q.length) {
+                    val rawBase = upper.removeSuffix(q)
+                    val base = if (rawBase == "XBT") "BTC" else rawBase
+                    return base to q
+                }
+            }
+        }
+        if (source == com.example.model.ExchangeId.COINGECKO && product == com.example.model.ProductType.SPOT) {
+            return native.uppercase() to "USD"
+        }
+        for (sep in listOf("/", "-", "_")) {
+            if (native.contains(sep)) {
+                val p = native.split(sep, limit = 2)
+                if (p[0].isNotBlank() && p[1].isNotBlank()) {
+                    return p[0].uppercase() to p[1].uppercase()
+                }
+            }
+        }
+        val upper = native.uppercase().removeSuffix("=X")
+        for (q in listOf("USDT", "USDC", "FDUSD", "BUSD", "INR", "KRW", "EUR", "JPY", "GBP", "BTC", "ETH", "USD")) {
+            if (upper.endsWith(q) && upper.length > q.length) {
+                return upper.removeSuffix(q) to q
+            }
+        }
+        return upper to null
     }
 
     suspend fun fetchCandles(
