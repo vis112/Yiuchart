@@ -10,6 +10,7 @@ import com.example.model.IndicatorMarkerType
 import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
 import com.example.model.MarketInstrument
+import com.example.model.PivotMethod
 import com.example.model.SignalBias
 import com.example.model.TechnicalSignal
 import kotlin.math.abs
@@ -28,6 +29,19 @@ object IndicatorEngine {
             sum += values[i]
             if (i >= period) sum -= values[i - period]
             if (i >= period - 1) out[i] = sum / period
+        }
+        return out
+    }
+
+    private fun smaNullable(values: List<Double?>, period: Int): List<Double?> {
+        val out = MutableList<Double?>(values.size) { null }
+        val nonNull = values.indices.filter { values[it] != null }
+        if (period <= 0 || nonNull.size < period) return out
+        var sum = 0.0
+        for (j in nonNull.indices) {
+            sum += values[nonNull[j]]!!
+            if (j >= period) sum -= values[nonNull[j - period]]!!
+            if (j >= period - 1) out[nonNull[j]] = sum / period
         }
         return out
     }
@@ -103,6 +117,22 @@ object IndicatorEngine {
         return out
     }
 
+    private fun smmaNullable(values: List<Double?>, period: Int): List<Double?> {
+        val out = MutableList<Double?>(values.size) { null }
+        val nonNull = values.indices.filter { values[it] != null }
+        if (period <= 0 || nonNull.size < period) return out
+        var sum = 0.0
+        for (j in 0 until period) sum += values[nonNull[j]]!!
+        var prev = sum / period
+        out[nonNull[period - 1]] = prev
+        for (j in period until nonNull.size) {
+            val idx = nonNull[j]
+            prev = (prev * (period - 1) + values[idx]!!) / period
+            out[idx] = prev
+        }
+        return out
+    }
+
     fun dema(values: List<Double>, period: Int): List<Double?> {
         val e1 = ema(values, period)
         val e2 = emaNullable(e1, period)
@@ -128,6 +158,19 @@ object IndicatorEngine {
         val sqrtP = max(1, sqrt(p.toDouble()).roundToInt())
         val wHalf = wma(values, half)
         val wFull = wma(values, p)
+        val diff = values.indices.map { i ->
+            val a = wHalf[i]; val b = wFull[i]
+            if (a != null && b != null) 2.0 * a - b else null
+        }
+        return wmaNullable(diff, sqrtP)
+    }
+
+    private fun hmaNullable(values: List<Double?>, period: Int): List<Double?> {
+        val p = period.coerceAtLeast(2)
+        val half = max(1, p / 2)
+        val sqrtP = max(1, sqrt(p.toDouble()).roundToInt())
+        val wHalf = wmaNullable(values, half)
+        val wFull = wmaNullable(values, p)
         val diff = values.indices.map { i ->
             val a = wHalf[i]; val b = wFull[i]
             if (a != null && b != null) 2.0 * a - b else null
@@ -181,6 +224,18 @@ object IndicatorEngine {
         IndicatorMaType.HMA -> hma(src, period)
     }
 
+    private fun computeMaNullable(
+        src: List<Double?>,
+        maType: IndicatorMaType,
+        period: Int
+    ): List<Double?> = when (maType) {
+        IndicatorMaType.SMA -> smaNullable(src, period)
+        IndicatorMaType.EMA -> emaNullable(src, period)
+        IndicatorMaType.WMA -> wmaNullable(src, period)
+        IndicatorMaType.SMMA -> smmaNullable(src, period)
+        IndicatorMaType.HMA -> hmaNullable(src, period)
+    }
+
     private fun buildCrossoverLines(
         lineA: List<Double?>,
         lineB: List<Double?>,
@@ -229,6 +284,29 @@ object IndicatorEngine {
         )
     }
 
+    private fun buildObOsCrossoverLines(
+        line: List<Double?>,
+        upper: Double,
+        lower: Double
+    ): List<IndicatorLine> {
+        val hi = max(upper, lower)
+        val lo = min(upper, lower)
+        val up = MutableList<Double?>(line.size) { null }
+        val down = MutableList<Double?>(line.size) { null }
+        for (i in 1 until line.size) {
+            val prev = line[i - 1]
+            val cur = line[i]
+            if (prev != null && cur != null) {
+                if (prev <= lo && cur > lo) up[i] = cur
+                else if (prev >= hi && cur < hi) down[i] = cur
+            }
+        }
+        return listOf(
+            IndicatorLine("OS Exit Up", up, 0xFF089981L, markerType = IndicatorMarkerType.CROSS_UP),
+            IndicatorLine("OB Exit Down", down, 0xFFF23645L, markerType = IndicatorMarkerType.CROSS_DOWN)
+        )
+    }
+
     private fun withOverlayCrossovers(
         baseLines: List<IndicatorLine>,
         primaryLine: List<Double?>,
@@ -244,12 +322,29 @@ object IndicatorEngine {
                 IndicatorLine(
                     name = "${config.crossoverMaType.label} $crossPeriod",
                     data = crossMa,
-                    colorHex = config.type.secondaryColorHex,
+                    colorHex = config.secondaryColorHex,
                     isDashed = true
                 ) +
                 buildCrossoverLines(primaryLine, crossMa)
         }
-        CrossoverMode.SIGNAL -> baseLines
+        CrossoverMode.SIGNAL, CrossoverMode.LEVELS -> baseLines
+    }
+
+    private fun withOscillatorMaCrossover(
+        baseLines: List<IndicatorLine>,
+        primaryLine: List<Double?>,
+        config: IndicatorConfig
+    ): List<IndicatorLine> {
+        val crossPeriod = config.crossoverPeriod.coerceAtLeast(1)
+        val crossMa = computeMaNullable(primaryLine, config.crossoverMaType, crossPeriod)
+        return baseLines +
+            IndicatorLine(
+                name = "${config.crossoverMaType.label} $crossPeriod",
+                data = crossMa,
+                colorHex = config.secondaryColorHex,
+                isDashed = true
+            ) +
+            buildCrossoverLines(primaryLine, crossMa)
     }
 
     fun stdDev(values: List<Double>, period: Int, means: List<Double?>): List<Double?> {
@@ -267,23 +362,50 @@ object IndicatorEngine {
         return out
     }
 
-    fun rsi(closes: List<Double>, period: Int = 14): List<Double?> {
-        val out = MutableList<Double?>(closes.size) { null }
-        if (period <= 0 || closes.size <= period) return out
-        var gain = 0.0
-        var loss = 0.0
-        for (i in 1..period) {
-            val diff = closes[i] - closes[i - 1]
-            if (diff >= 0) gain += diff else loss -= diff
+    fun rsi(closes: List<Double>, period: Int = 14): List<Double?> =
+        rsiWithMethod(closes, period, IndicatorMaType.SMMA)
+
+    private fun rsiWithMethod(
+        values: List<Double>,
+        period: Int,
+        maType: IndicatorMaType
+    ): List<Double?> {
+        val out = MutableList<Double?>(values.size) { null }
+        if (period <= 0 || values.size <= period) return out
+        if (maType == IndicatorMaType.SMMA) {
+            var gain = 0.0
+            var loss = 0.0
+            for (i in 1..period) {
+                val diff = values[i] - values[i - 1]
+                if (diff >= 0) gain += diff else loss -= diff
+            }
+            gain /= period
+            loss /= period
+            out[period] = if (loss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + gain / loss)
+            for (i in period + 1 until values.size) {
+                val diff = values[i] - values[i - 1]
+                gain = (gain * (period - 1) + max(diff, 0.0)) / period
+                loss = (loss * (period - 1) + max(-diff, 0.0)) / period
+                out[i] = if (loss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + gain / loss)
+            }
+            return out
         }
-        gain /= period
-        loss /= period
-        out[period] = if (loss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + gain / loss)
-        for (i in period + 1 until closes.size) {
-            val diff = closes[i] - closes[i - 1]
-            gain = (gain * (period - 1) + max(diff, 0.0)) / period
-            loss = (loss * (period - 1) + max(-diff, 0.0)) / period
-            out[i] = if (loss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + gain / loss)
+
+        val gains = MutableList<Double?>(values.size) { null }
+        val losses = MutableList<Double?>(values.size) { null }
+        for (i in 1 until values.size) {
+            val diff = values[i] - values[i - 1]
+            gains[i] = max(diff, 0.0)
+            losses[i] = max(-diff, 0.0)
+        }
+        val avgGains = computeMaNullable(gains, maType, period)
+        val avgLosses = computeMaNullable(losses, maType, period)
+        for (i in values.indices) {
+            val g = avgGains[i]
+            val l = avgLosses[i]
+            if (g != null && l != null) {
+                out[i] = if (l <= 1e-12) 100.0 else 100.0 - 100.0 / (1.0 + g / l)
+            }
         }
         return out
     }
@@ -294,15 +416,21 @@ object IndicatorEngine {
         val hist: List<Double?>
     )
 
-    fun macd(closes: List<Double>, fast: Int = 12, slow: Int = 26, signalPeriod: Int = 9): MacdResult {
-        val f = ema(closes, fast)
-        val s = ema(closes, slow)
+    fun macd(
+        closes: List<Double>,
+        fast: Int = 12,
+        slow: Int = 26,
+        signalPeriod: Int = 9,
+        maType: IndicatorMaType = IndicatorMaType.EMA
+    ): MacdResult {
+        val f = computeMa(closes, maType, fast)
+        val s = computeMa(closes, maType, slow)
         val line = closes.indices.map { i ->
             val fv = f[i]
             val sv = s[i]
             if (fv != null && sv != null) fv - sv else null
         }
-        val sig = emaNullable(line, signalPeriod)
+        val sig = computeMaNullable(line, maType, signalPeriod)
         val hist = closes.indices.map { i ->
             val l = line[i]
             val sg = sig[i]
@@ -311,7 +439,14 @@ object IndicatorEngine {
         return MacdResult(line, sig, hist)
     }
 
-    fun atr(candles: List<Candle>, period: Int = 14): List<Double?> {
+    fun atr(candles: List<Candle>, period: Int = 14): List<Double?> =
+        atrWithMethod(candles, period, IndicatorMaType.SMMA)
+
+    private fun atrWithMethod(
+        candles: List<Candle>,
+        period: Int,
+        maType: IndicatorMaType
+    ): List<Double?> {
         val out = MutableList<Double?>(candles.size) { null }
         if (period <= 0 || candles.size <= period) return out
         val trs = DoubleArray(candles.size)
@@ -321,13 +456,17 @@ object IndicatorEngine {
             val prevC = candles[i - 1].c
             trs[i] = max(c.h - c.l, max(abs(c.h - prevC), abs(c.l - prevC)))
         }
-        var avg = trs.slice(1..period).average()
-        out[period] = avg
-        for (i in period + 1 until candles.size) {
-            avg = (avg * (period - 1) + trs[i]) / period
-            out[i] = avg
+        if (maType == IndicatorMaType.SMMA) {
+            var avg = trs.slice(1..period).average()
+            out[period] = avg
+            for (i in period + 1 until candles.size) {
+                avg = (avg * (period - 1) + trs[i]) / period
+                out[i] = avg
+            }
+            return out
         }
-        return out
+        val trList = trs.indices.map { if (it == 0) null else trs[it] }
+        return computeMaNullable(trList, maType, period)
     }
 
     fun compute(candles: List<Candle>, config: IndicatorConfig): ComputedIndicator {
@@ -340,7 +479,7 @@ object IndicatorEngine {
                 val line = sma(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("SMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("SMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -348,7 +487,7 @@ object IndicatorEngine {
                 val line = ema(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("EMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("EMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -356,7 +495,7 @@ object IndicatorEngine {
                 val line = wma(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("WMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("WMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -364,7 +503,7 @@ object IndicatorEngine {
                 val line = dema(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("DEMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("DEMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -372,7 +511,7 @@ object IndicatorEngine {
                 val line = tema(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("TEMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("TEMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -380,7 +519,7 @@ object IndicatorEngine {
                 val line = hma(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("HMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("HMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -388,7 +527,7 @@ object IndicatorEngine {
                 val line = smma(src, p)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("SMMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("SMMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -396,7 +535,7 @@ object IndicatorEngine {
                 val line = vwma(candles, p, src)
                 ComputedIndicator(
                     config,
-                    withOverlayCrossovers(listOf(IndicatorLine("VWMA", line, config.type.primaryColorHex)), line, src, config)
+                    withOverlayCrossovers(listOf(IndicatorLine("VWMA", line, config.lineColorHex)), line, src, config)
                 )
             }
 
@@ -407,17 +546,19 @@ object IndicatorEngine {
                 val l2 = sma(src, p2)
                 val l3 = sma(src, p3)
                 val base = listOf(
-                    IndicatorLine("SMA $p", l1, config.type.primaryColorHex),
-                    IndicatorLine("SMA $p2", l2, config.type.secondaryColorHex),
-                    IndicatorLine("SMA $p3", l3, config.type.tertiaryColorHex)
+                    IndicatorLine("SMA $p", l1, config.lineColorHex),
+                    IndicatorLine("SMA $p2", l2, config.secondaryColorHex),
+                    IndicatorLine("SMA $p3", l3, config.tertiaryColorHex)
                 )
-                val extra = when (config.crossoverMode) {
-                    CrossoverMode.SIGNAL -> buildCrossoverLines(l1, l2, "Fast×Mid Up", "Fast×Mid Dn") +
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base +
+                        buildCrossoverLines(l1, l2, "Fast×Mid Up", "Fast×Mid Dn") +
                         buildCrossoverLines(l2, l3, "Mid×Slow Up", "Mid×Slow Dn")
-                    CrossoverMode.PRICE -> buildCrossoverLines(src.map { it as Double? }, l1)
-                    else -> emptyList()
+                    CrossoverMode.PRICE -> base + buildCrossoverLines(src.map { it as Double? }, l1)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, l1, config)
+                    else -> base
                 }
-                ComputedIndicator(config, base + extra)
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.TRIPLE_EMA -> {
@@ -427,17 +568,19 @@ object IndicatorEngine {
                 val l2 = ema(src, p2)
                 val l3 = ema(src, p3)
                 val base = listOf(
-                    IndicatorLine("EMA $p", l1, config.type.primaryColorHex),
-                    IndicatorLine("EMA $p2", l2, config.type.secondaryColorHex),
-                    IndicatorLine("EMA $p3", l3, config.type.tertiaryColorHex)
+                    IndicatorLine("EMA $p", l1, config.lineColorHex),
+                    IndicatorLine("EMA $p2", l2, config.secondaryColorHex),
+                    IndicatorLine("EMA $p3", l3, config.tertiaryColorHex)
                 )
-                val extra = when (config.crossoverMode) {
-                    CrossoverMode.SIGNAL -> buildCrossoverLines(l1, l2, "Fast×Mid Up", "Fast×Mid Dn") +
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base +
+                        buildCrossoverLines(l1, l2, "Fast×Mid Up", "Fast×Mid Dn") +
                         buildCrossoverLines(l2, l3, "Mid×Slow Up", "Mid×Slow Dn")
-                    CrossoverMode.PRICE -> buildCrossoverLines(src.map { it as Double? }, l1)
-                    else -> emptyList()
+                    CrossoverMode.PRICE -> base + buildCrossoverLines(src.map { it as Double? }, l1)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, l1, config)
+                    else -> base
                 }
-                ComputedIndicator(config, base + extra)
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.TRIPLE_MA -> {
@@ -448,32 +591,40 @@ object IndicatorEngine {
                 val l3 = computeMa(src, config.maType, p3)
                 val lbl = config.maType.label
                 val base = listOf(
-                    IndicatorLine("$lbl $p", l1, config.type.primaryColorHex),
-                    IndicatorLine("$lbl $p2", l2, config.type.secondaryColorHex),
-                    IndicatorLine("$lbl $p3", l3, config.type.tertiaryColorHex)
+                    IndicatorLine("$lbl $p", l1, config.lineColorHex),
+                    IndicatorLine("$lbl $p2", l2, config.secondaryColorHex),
+                    IndicatorLine("$lbl $p3", l3, config.tertiaryColorHex)
                 )
-                val extra = when (config.crossoverMode) {
-                    CrossoverMode.SIGNAL -> buildCrossoverLines(l1, l2, "Fast×Mid Up", "Fast×Mid Dn") +
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base +
+                        buildCrossoverLines(l1, l2, "Fast×Mid Up", "Fast×Mid Dn") +
                         buildCrossoverLines(l2, l3, "Mid×Slow Up", "Mid×Slow Dn")
-                    CrossoverMode.PRICE -> buildCrossoverLines(src.map { it as Double? }, l1)
-                    else -> emptyList()
+                    CrossoverMode.PRICE -> base + buildCrossoverLines(src.map { it as Double? }, l1)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, l1, config)
+                    else -> base
                 }
-                ComputedIndicator(config, base + extra)
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.SUPERTREND -> {
-                val atrVals = atr(candles, p)
+                val atrVals = atrWithMethod(candles, p, config.maType)
                 val mult = config.mult.coerceAtLeast(0.5)
                 val upTrend = MutableList<Double?>(candles.size) { null }
                 val dnTrend = MutableList<Double?>(candles.size) { null }
+                val combinedStop = MutableList<Double?>(candles.size) { null }
+                val flipUp = MutableList<Double?>(candles.size) { null }
+                val flipDn = MutableList<Double?>(candles.size) { null }
                 val finalUpper = DoubleArray(candles.size)
                 val finalLower = DoubleArray(candles.size)
                 var bull = true
                 for (i in candles.indices) {
                     val a = atrVals[i] ?: continue
-                    val hl2 = (candles[i].h + candles[i].l) * 0.5
-                    val basicUp = hl2 + mult * a
-                    val basicDn = hl2 - mult * a
+                    val basis = if (config.source == IndicatorSource.CLOSE) {
+                        (candles[i].h + candles[i].l) * 0.5
+                    } else src[i]
+                    val basicUp = basis + mult * a
+                    val basicDn = basis - mult * a
+                    val prevBull = bull
                     if (i == 0 || atrVals[i - 1] == null) {
                         finalUpper[i] = basicUp
                         finalLower[i] = basicDn
@@ -485,22 +636,38 @@ object IndicatorEngine {
                             !bull && candles[i].c > finalUpper[i] -> true
                             else -> bull
                         }
+                        if (!prevBull && bull) flipUp[i] = finalLower[i]
+                        else if (prevBull && !bull) flipDn[i] = finalUpper[i]
                     }
-                    if (bull) upTrend[i] = finalLower[i] else dnTrend[i] = finalUpper[i]
+                    if (bull) {
+                        upTrend[i] = finalLower[i]
+                        combinedStop[i] = finalLower[i]
+                    } else {
+                        dnTrend[i] = finalUpper[i]
+                        combinedStop[i] = finalUpper[i]
+                    }
                 }
-                ComputedIndicator(
-                    config,
-                    listOf(
-                        IndicatorLine("Bull", upTrend, config.type.primaryColorHex),
-                        IndicatorLine("Bear", dnTrend, config.type.secondaryColorHex)
-                    )
+                val base = listOf(
+                    IndicatorLine("Bull", upTrend, config.lineColorHex),
+                    IndicatorLine("Bear", dnTrend, config.secondaryColorHex)
                 )
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base +
+                        IndicatorLine("Flip Up", flipUp, 0xFF089981L, markerType = IndicatorMarkerType.CROSS_UP) +
+                        IndicatorLine("Flip Dn", flipDn, 0xFFF23645L, markerType = IndicatorMarkerType.CROSS_DOWN)
+                    CrossoverMode.PRICE -> base + buildCrossoverLines(src.map { it as Double? }, combinedStop)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, combinedStop, config)
+                    else -> base
+                }
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.PSAR -> {
-                val step = config.mult.coerceIn(0.005, 0.2)
-                val maxAf = 0.20
+                val step = config.mult.coerceIn(0.005, 0.20)
+                val maxAf = config.mult2.coerceIn(step, 0.60)
                 val sarLine = MutableList<Double?>(candles.size) { null }
+                val flipUp = MutableList<Double?>(candles.size) { null }
+                val flipDn = MutableList<Double?>(candles.size) { null }
                 if (candles.size >= 3) {
                     var up = candles[1].c >= candles[0].c
                     var sar = if (up) candles[0].l else candles[0].h
@@ -515,6 +682,7 @@ object IndicatorEngine {
                                 sar = ep
                                 ep = candles[i].l
                                 af = step
+                                flipDn[i] = sar
                             } else if (candles[i].h > ep) {
                                 ep = candles[i].h
                                 af = min(maxAf, af + step)
@@ -526,6 +694,7 @@ object IndicatorEngine {
                                 sar = ep
                                 ep = candles[i].h
                                 af = step
+                                flipUp[i] = sar
                             } else if (candles[i].l < ep) {
                                 ep = candles[i].l
                                 af = min(maxAf, af + step)
@@ -534,10 +703,15 @@ object IndicatorEngine {
                         sarLine[i] = sar
                     }
                 }
-                ComputedIndicator(
-                    config,
-                    listOf(IndicatorLine("PSAR", sarLine, config.type.primaryColorHex, isDots = true))
-                )
+                val base = listOf(IndicatorLine("PSAR", sarLine, config.lineColorHex, isDots = true))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base +
+                        IndicatorLine("Flip Up", flipUp, 0xFF089981L, markerType = IndicatorMarkerType.CROSS_UP) +
+                        IndicatorLine("Flip Dn", flipDn, 0xFFF23645L, markerType = IndicatorMarkerType.CROSS_DOWN)
+                    CrossoverMode.PRICE -> base + buildCrossoverLines(src.map { it as Double? }, sarLine)
+                    else -> base
+                }
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.ICHIMOKU -> {
@@ -562,15 +736,18 @@ object IndicatorEngine {
                 }
                 val spanB = candles.indices.map { midpoint(spanBLen, it) }
                 val base = listOf(
-                    IndicatorLine("Tenkan", tenkan, config.type.primaryColorHex),
-                    IndicatorLine("Kijun", kijun, config.type.secondaryColorHex),
-                    IndicatorLine("Span A", spanA, config.type.tertiaryColorHex),
+                    IndicatorLine("Tenkan", tenkan, config.lineColorHex),
+                    IndicatorLine("Kijun", kijun, config.secondaryColorHex),
+                    IndicatorLine("Span A", spanA, config.tertiaryColorHex),
                     IndicatorLine("Span B", spanB, 0xFFE57373L)
                 )
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) {
-                    buildCrossoverLines(tenkan, kijun, "TK Cross Up", "TK Cross Dn")
-                } else emptyList()
-                ComputedIndicator(config, base + extra)
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base + buildCrossoverLines(tenkan, kijun, "TK Cross Up", "TK Cross Dn")
+                    CrossoverMode.PRICE -> base + buildCrossoverLines(src.map { it as Double? }, kijun)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, tenkan, config)
+                    else -> base
+                }
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.PIVOTS -> {
@@ -589,10 +766,32 @@ object IndicatorEngine {
                     val day = c.t / 86_400_000L
                     if (day != curDay) {
                         if (curDay != -1L && dayHi.isFinite() && dayLo.isFinite()) {
-                            val pp = (dayHi + dayLo + dayCl) / 3.0
-                            activeP = pp
-                            activeR1 = 2.0 * pp - dayLo
-                            activeS1 = 2.0 * pp - dayHi
+                            val range = (dayHi - dayLo).coerceAtLeast(1e-9)
+                            when (config.pivotMethod) {
+                                PivotMethod.STANDARD -> {
+                                    val pp = (dayHi + dayLo + dayCl) / 3.0
+                                    activeP = pp
+                                    activeR1 = 2.0 * pp - dayLo
+                                    activeS1 = 2.0 * pp - dayHi
+                                }
+                                PivotMethod.FIBONACCI -> {
+                                    val pp = (dayHi + dayLo + dayCl) / 3.0
+                                    activeP = pp
+                                    activeR1 = pp + 0.382 * range
+                                    activeS1 = pp - 0.382 * range
+                                }
+                                PivotMethod.WOODIE -> {
+                                    val pp = (dayHi + dayLo + 2.0 * c.o) / 4.0
+                                    activeP = pp
+                                    activeR1 = 2.0 * pp - dayLo
+                                    activeS1 = 2.0 * pp - dayHi
+                                }
+                                PivotMethod.CAMARILLA -> {
+                                    activeP = (dayHi + dayLo + dayCl) / 3.0
+                                    activeR1 = dayCl + range * 1.1 / 12.0
+                                    activeS1 = dayCl - range * 1.1 / 12.0
+                                }
+                            }
                         }
                         curDay = day
                         dayHi = c.h
@@ -607,18 +806,19 @@ object IndicatorEngine {
                     r1[i] = activeR1
                     s1[i] = activeS1
                 }
-                ComputedIndicator(
-                    config,
-                    listOf(
-                        IndicatorLine("P", pivot, config.type.primaryColorHex),
-                        IndicatorLine("R1", r1, config.type.secondaryColorHex),
-                        IndicatorLine("S1", s1, config.type.tertiaryColorHex)
-                    )
+                val base = listOf(
+                    IndicatorLine("P", pivot, config.lineColorHex),
+                    IndicatorLine("R1", r1, config.secondaryColorHex),
+                    IndicatorLine("S1", s1, config.tertiaryColorHex)
                 )
+                val lines = if (config.crossoverMode == CrossoverMode.PRICE) {
+                    base + buildCrossoverLines(src.map { it as Double? }, pivot)
+                } else base
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.BB -> {
-                val mid = sma(src, p)
+                val mid = computeMa(src, config.maType, p)
                 val sd = stdDev(src, p, mid)
                 val upper = src.indices.map { i ->
                     val m = mid[i]; val d = sd[i]
@@ -629,9 +829,9 @@ object IndicatorEngine {
                     if (m != null && d != null) m - config.mult * d else null
                 }
                 val base = listOf(
-                    IndicatorLine("Upper", upper, config.type.primaryColorHex),
-                    IndicatorLine("Basis", mid, config.type.secondaryColorHex),
-                    IndicatorLine("Lower", lower, config.type.tertiaryColorHex)
+                    IndicatorLine("Upper", upper, config.lineColorHex),
+                    IndicatorLine("Basis", mid, config.secondaryColorHex),
+                    IndicatorLine("Lower", lower, config.tertiaryColorHex)
                 )
                 ComputedIndicator(config, withOverlayCrossovers(base, mid, src, config))
             }
@@ -639,7 +839,7 @@ object IndicatorEngine {
             IndicatorType.KELTNER -> {
                 val emaLen = p
                 val atrLen = config.period2.coerceAtLeast(1)
-                val mid = ema(src, emaLen)
+                val mid = computeMa(src, config.maType, emaLen)
                 val a = atr(candles, atrLen)
                 val upper = src.indices.map { i ->
                     val m = mid[i]; val av = a[i]
@@ -650,9 +850,9 @@ object IndicatorEngine {
                     if (m != null && av != null) m - config.mult * av else null
                 }
                 val base = listOf(
-                    IndicatorLine("Upper", upper, config.type.primaryColorHex),
-                    IndicatorLine("Basis", mid, config.type.secondaryColorHex),
-                    IndicatorLine("Lower", lower, config.type.tertiaryColorHex)
+                    IndicatorLine("Upper", upper, config.lineColorHex),
+                    IndicatorLine("Basis", mid, config.secondaryColorHex),
+                    IndicatorLine("Lower", lower, config.tertiaryColorHex)
                 )
                 ComputedIndicator(config, withOverlayCrossovers(base, mid, src, config))
             }
@@ -661,6 +861,7 @@ object IndicatorEngine {
                 val dp = p.coerceAtLeast(2)
                 val upper = MutableList<Double?>(candles.size) { null }
                 val lower = MutableList<Double?>(candles.size) { null }
+                val mid = MutableList<Double?>(candles.size) { null }
                 for (i in dp - 1 until candles.size) {
                     var hi = Double.NEGATIVE_INFINITY
                     var lo = Double.POSITIVE_INFINITY
@@ -670,25 +871,27 @@ object IndicatorEngine {
                     }
                     upper[i] = hi
                     lower[i] = lo
+                    mid[i] = (hi + lo) * 0.5
                 }
-                ComputedIndicator(
-                    config,
-                    listOf(
-                        IndicatorLine("Upper", upper, config.type.primaryColorHex),
-                        IndicatorLine("Lower", lower, config.type.secondaryColorHex)
-                    )
-                )
+                val base = buildList {
+                    add(IndicatorLine("Upper", upper, config.lineColorHex))
+                    if (config.showSecondary) {
+                        add(IndicatorLine("Mid", mid, config.secondaryColorHex, isDashed = true))
+                    }
+                    add(IndicatorLine("Lower", lower, config.tertiaryColorHex))
+                }
+                ComputedIndicator(config, withOverlayCrossovers(base, mid, src, config))
             }
 
             IndicatorType.ENVELOPE -> {
-                val mid = sma(src, p)
+                val mid = computeMa(src, config.maType, p)
                 val frac = (config.mult / 100.0).coerceAtLeast(0.002)
                 val upper = mid.map { it?.times(1.0 + frac) }
                 val lower = mid.map { it?.times(1.0 - frac) }
                 val base = listOf(
-                    IndicatorLine("Upper", upper, config.type.primaryColorHex),
-                    IndicatorLine("Basis", mid, config.type.secondaryColorHex),
-                    IndicatorLine("Lower", lower, config.type.tertiaryColorHex)
+                    IndicatorLine("Upper", upper, config.lineColorHex),
+                    IndicatorLine("Basis", mid, config.secondaryColorHex),
+                    IndicatorLine("Lower", lower, config.tertiaryColorHex)
                 )
                 ComputedIndicator(config, withOverlayCrossovers(base, mid, src, config))
             }
@@ -696,49 +899,80 @@ object IndicatorEngine {
             IndicatorType.VWAP -> {
                 var cumPv = 0.0
                 var cumV = 0.0
+                var cumPv2 = 0.0
                 var lastDay = -1L
-                val vwap = candles.mapIndexed { i, c ->
+                val vwap = ArrayList<Double>(candles.size)
+                val upper = ArrayList<Double?>(candles.size)
+                val lower = ArrayList<Double?>(candles.size)
+                val bandMult = config.mult.coerceAtLeast(0.1)
+                candles.forEachIndexed { i, c ->
                     val day = c.t / 86_400_000L
                     if (day != lastDay) {
                         cumPv = 0.0
                         cumV = 0.0
+                        cumPv2 = 0.0
                         lastDay = day
                     }
                     val typical = src[i]
                     cumPv += typical * c.v
                     cumV += c.v
-                    if (cumV > 0.0) cumPv / cumV else typical
+                    cumPv2 += typical * typical * c.v
+                    val vw = if (cumV > 0.0) cumPv / cumV else typical
+                    vwap.add(vw)
+                    if (config.showSecondary && cumV > 0.0) {
+                        val variance = max(0.0, (cumPv2 / cumV) - vw * vw)
+                        val sd = sqrt(variance)
+                        upper.add(vw + bandMult * sd)
+                        lower.add(vw - bandMult * sd)
+                    } else {
+                        upper.add(null)
+                        lower.add(null)
+                    }
                 }
-                ComputedIndicator(
-                    config,
-                    withOverlayCrossovers(listOf(IndicatorLine("VWAP", vwap, config.type.primaryColorHex)), vwap, src, config)
-                )
+                val base = buildList {
+                    add(IndicatorLine("VWAP", vwap, config.lineColorHex))
+                    if (config.showSecondary) {
+                        add(IndicatorLine("VWAP+", upper, config.tertiaryColorHex, isDashed = true))
+                        add(IndicatorLine("VWAP-", lower, config.tertiaryColorHex, isDashed = true))
+                    }
+                }
+                ComputedIndicator(config, withOverlayCrossovers(base, vwap, src, config))
             }
 
             IndicatorType.RSI -> {
-                val line = rsi(src, p)
-                val base = listOf(IndicatorLine("RSI", line, config.type.primaryColorHex))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(line, 50.0) else emptyList()
+                val line = rsiWithMethod(src, p, config.maType)
+                val base = listOf(IndicatorLine("RSI", line, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, line, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(line, config.midLevel)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(line, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
-                    levels = listOf(30.0, 50.0, 70.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.midLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
             }
 
             IndicatorType.MACD -> {
-                val m = macd(src, p, config.period2.coerceAtLeast(p + 1), config.period3.coerceAtLeast(1))
+                val m = macd(src, p, config.period2.coerceAtLeast(p + 1), config.period3.coerceAtLeast(1), config.maType)
                 val base = listOf(
-                    IndicatorLine("Hist", m.hist, config.type.tertiaryColorHex, isHistogram = true),
-                    IndicatorLine("MACD", m.macd, config.type.primaryColorHex),
-                    IndicatorLine("Signal", m.signal, config.type.secondaryColorHex)
+                    IndicatorLine("Hist", m.hist, config.tertiaryColorHex, isHistogram = true),
+                    IndicatorLine("MACD", m.macd, config.lineColorHex),
+                    IndicatorLine("Signal", m.signal, config.secondaryColorHex)
                 )
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildCrossoverLines(m.macd, m.signal) else emptyList()
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base + buildCrossoverLines(m.macd, m.signal)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, m.macd, config)
+                    CrossoverMode.LEVELS -> base + buildLevelCrossoverLines(m.macd, 0.0)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
+                    lines,
                     levels = listOf(0.0)
                 )
             }
@@ -746,7 +980,8 @@ object IndicatorEngine {
             IndicatorType.STOCH -> {
                 val kLen = p
                 val dLen = config.period2.coerceAtLeast(1)
-                val kLine = MutableList<Double?>(candles.size) { null }
+                val kSmooth = config.period3.coerceAtLeast(1)
+                val rawK = MutableList<Double?>(candles.size) { null }
                 for (i in kLen - 1 until candles.size) {
                     var hi = Double.NEGATIVE_INFINITY
                     var lo = Double.POSITIVE_INFINITY
@@ -754,33 +989,36 @@ object IndicatorEngine {
                         hi = max(hi, candles[j].h)
                         lo = min(lo, candles[j].l)
                     }
-                    kLine[i] = if (hi == lo) 50.0 else ((candles[i].c - lo) / (hi - lo)) * 100.0
+                    rawK[i] = if (hi == lo) 50.0 else ((candles[i].c - lo) / (hi - lo)) * 100.0
                 }
-                val dLine = MutableList<Double?>(candles.size) { null }
-                for (i in kLen - 1 + dLen - 1 until candles.size) {
-                    val vals = (i - dLen + 1..i).mapNotNull { kLine[it] }
-                    if (vals.size == dLen) dLine[i] = vals.average()
-                }
+                val kLine = if (kSmooth > 1) computeMaNullable(rawK, config.maType, kSmooth) else rawK
+                val dLine = computeMaNullable(kLine, config.maType, dLen)
                 val base = listOf(
-                    IndicatorLine("%K", kLine, config.type.primaryColorHex),
-                    IndicatorLine("%D", dLine, config.type.secondaryColorHex)
+                    IndicatorLine("%K", kLine, config.lineColorHex),
+                    IndicatorLine("%D", dLine, config.secondaryColorHex)
                 )
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildCrossoverLines(kLine, dLine) else emptyList()
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base + buildCrossoverLines(kLine, dLine)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, kLine, config)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(kLine, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
-                    levels = listOf(20.0, 80.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
             }
 
             IndicatorType.STOCH_RSI -> {
-                val rsiLen = p
-                val stochLen = config.period2.coerceAtLeast(2)
-                val smoothD = config.period3.coerceAtLeast(1)
+                val stochLen = p
+                val rsiLen = config.period2.coerceAtLeast(2)
+                val smoothK = config.period3.coerceAtLeast(1)
+                val smoothD = config.period4.coerceAtLeast(1)
                 val rsiVals = rsi(src, rsiLen)
-                val kLine = MutableList<Double?>(candles.size) { null }
+                val rawK = MutableList<Double?>(candles.size) { null }
                 for (i in candles.indices) {
                     if (i < stochLen - 1) continue
                     val window = (i - stochLen + 1..i).mapNotNull { rsiVals[it] }
@@ -788,23 +1026,24 @@ object IndicatorEngine {
                     val lo = window.min()
                     val hi = window.max()
                     val cur = rsiVals[i] ?: continue
-                    kLine[i] = if (hi == lo) 50.0 else ((cur - lo) / (hi - lo)) * 100.0
+                    rawK[i] = if (hi == lo) 50.0 else ((cur - lo) / (hi - lo)) * 100.0
                 }
-                val dLine = MutableList<Double?>(candles.size) { null }
-                for (i in candles.indices) {
-                    if (i < smoothD - 1) continue
-                    val window = (i - smoothD + 1..i).mapNotNull { kLine[it] }
-                    if (window.size == smoothD) dLine[i] = window.average()
-                }
+                val kLine = if (smoothK > 1) computeMaNullable(rawK, config.maType, smoothK) else rawK
+                val dLine = computeMaNullable(kLine, config.maType, smoothD)
                 val base = listOf(
-                    IndicatorLine("%K", kLine, config.type.primaryColorHex),
-                    IndicatorLine("%D", dLine, config.type.secondaryColorHex)
+                    IndicatorLine("%K", kLine, config.lineColorHex),
+                    IndicatorLine("%D", dLine, config.secondaryColorHex)
                 )
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildCrossoverLines(kLine, dLine) else emptyList()
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base + buildCrossoverLines(kLine, dLine)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, kLine, config)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(kLine, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
-                    levels = listOf(20.0, 80.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
@@ -812,6 +1051,7 @@ object IndicatorEngine {
 
             IndicatorType.CCI -> {
                 val cp = p.coerceAtLeast(2)
+                val constant = config.mult.coerceIn(0.001, 0.2)
                 val tp = src
                 val tpSma = sma(tp, cp)
                 val cci = MutableList<Double?>(candles.size) { null }
@@ -820,14 +1060,19 @@ object IndicatorEngine {
                     var devSum = 0.0
                     for (j in i - cp + 1..i) devSum += abs(tp[j] - m)
                     val md = devSum / cp
-                    cci[i] = if (md == 0.0) 0.0 else (tp[i] - m) / (0.015 * md)
+                    cci[i] = if (md == 0.0) 0.0 else (tp[i] - m) / (constant * md)
                 }
-                val base = listOf(IndicatorLine("CCI", cci, config.type.primaryColorHex))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(cci, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("CCI", cci, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, cci, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(cci, config.midLevel)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(cci, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
-                    levels = listOf(-100.0, 0.0, 100.0)
+                    lines,
+                    levels = listOf(config.lowerLevel, config.midLevel, config.upperLevel).distinct().sorted()
                 )
             }
 
@@ -841,12 +1086,19 @@ object IndicatorEngine {
                         hi = max(hi, candles[j].h)
                         lo = min(lo, candles[j].l)
                     }
-                    line[i] = if (hi == lo) -50.0 else ((hi - candles[i].c) / (hi - lo)) * -100.0
+                    line[i] = if (hi == lo) -50.0 else ((hi - src[i]) / (hi - lo)) * -100.0
+                }
+                val base = listOf(IndicatorLine("%R", line, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, line, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(line, config.midLevel)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(line, config.upperLevel, config.lowerLevel)
+                    else -> base
                 }
                 ComputedIndicator(
                     config,
-                    listOf(IndicatorLine("%R", line, config.type.primaryColorHex)),
-                    levels = listOf(-80.0, -20.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.midLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = -100.0,
                     rangeMax = 0.0
                 )
@@ -856,11 +1108,15 @@ object IndicatorEngine {
                 val line = src.indices.map { i ->
                     if (i >= p && src[i - p] != 0.0) ((src[i] - src[i - p]) / src[i - p]) * 100.0 else null
                 }
-                val base = listOf(IndicatorLine("ROC", line, config.type.primaryColorHex))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(line, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("ROC", line, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, line, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(line, 0.0)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
+                    lines,
                     levels = listOf(0.0)
                 )
             }
@@ -869,11 +1125,15 @@ object IndicatorEngine {
                 val line = src.indices.map { i ->
                     if (i >= p) src[i] - src[i - p] else null
                 }
-                val base = listOf(IndicatorLine("Mom", line, config.type.primaryColorHex))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(line, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("Mom", line, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, line, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(line, 0.0)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
+                    lines,
                     levels = listOf(0.0)
                 )
             }
@@ -881,18 +1141,21 @@ object IndicatorEngine {
             IndicatorType.AO -> {
                 val fastLen = p
                 val slowLen = config.period2.coerceAtLeast(fastLen + 1)
-                val medians = candles.map { (it.h + it.l) * 0.5 }
-                val sFast = sma(medians, fastLen)
-                val sSlow = sma(medians, slowLen)
+                val sFast = sma(src, fastLen)
+                val sSlow = sma(src, slowLen)
                 val ao = candles.indices.map { i ->
                     val f = sFast[i]; val s = sSlow[i]
                     if (f != null && s != null) f - s else null
                 }
-                val base = listOf(IndicatorLine("AO", ao, config.type.primaryColorHex, isHistogram = true))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(ao, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("AO", ao, config.lineColorHex, isHistogram = true))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, ao, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(ao, 0.0)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
+                    lines,
                     levels = listOf(0.0)
                 )
             }
@@ -908,11 +1171,15 @@ object IndicatorEngine {
                         line[i] = ((cur - prev) / prev) * 100.0
                     }
                 }
-                val base = listOf(IndicatorLine("TRIX", line, config.type.primaryColorHex))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(line, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("TRIX", line, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, line, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(line, 0.0)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
+                    lines,
                     levels = listOf(0.0)
                 )
             }
@@ -942,10 +1209,17 @@ object IndicatorEngine {
                     val a3 = avgRatio(p3, i)
                     if (a1 != null && a2 != null && a3 != null) 100.0 * (4.0 * a1 + 2.0 * a2 + a3) / 7.0 else null
                 }
+                val base = listOf(IndicatorLine("UO", uo, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, uo, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(uo, config.midLevel)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(uo, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    listOf(IndicatorLine("UO", uo, config.type.primaryColorHex)),
-                    levels = listOf(30.0, 70.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.midLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
@@ -999,17 +1273,20 @@ object IndicatorEngine {
                     }
                 }
                 val adxBase = listOf(
-                    IndicatorLine("ADX", adxLine, config.type.primaryColorHex),
-                    IndicatorLine("+DI", plusDi, config.type.secondaryColorHex),
-                    IndicatorLine("-DI", minusDi, config.type.tertiaryColorHex)
+                    IndicatorLine("ADX", adxLine, config.lineColorHex),
+                    IndicatorLine("+DI", plusDi, config.secondaryColorHex),
+                    IndicatorLine("-DI", minusDi, config.tertiaryColorHex)
                 )
-                val adxExtra = if (config.crossoverMode == CrossoverMode.SIGNAL) {
-                    buildCrossoverLines(plusDi, minusDi, "+DI×-DI Up", "+DI×-DI Dn")
-                } else emptyList()
+                val adxLines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> adxBase + buildCrossoverLines(plusDi, minusDi, "+DI×-DI Up", "+DI×-DI Dn")
+                    CrossoverMode.MA -> withOscillatorMaCrossover(adxBase, adxLine, config)
+                    CrossoverMode.LEVELS -> adxBase + buildLevelCrossoverLines(adxLine, config.upperLevel)
+                    else -> adxBase
+                }
                 ComputedIndicator(
                     config,
-                    adxBase + adxExtra,
-                    levels = listOf(25.0),
+                    adxLines,
+                    levels = listOf(config.upperLevel),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
@@ -1028,14 +1305,19 @@ object IndicatorEngine {
                     down[i] = ((p - (i - loIdx)) * 100.0) / p
                 }
                 val base = listOf(
-                    IndicatorLine("Up", up, config.type.primaryColorHex),
-                    IndicatorLine("Down", down, config.type.secondaryColorHex)
+                    IndicatorLine("Up", up, config.lineColorHex),
+                    IndicatorLine("Down", down, config.secondaryColorHex)
                 )
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildCrossoverLines(up, down) else emptyList()
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.SIGNAL -> base + buildCrossoverLines(up, down)
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, up, config)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(up, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
-                    levels = listOf(30.0, 70.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
@@ -1049,31 +1331,41 @@ object IndicatorEngine {
                     val m = means[i]; val s = sds[i]
                     if (m != null && s != null && s > 0) (src[i] - m) / s else null
                 }
-                val base = listOf(IndicatorLine("Z", z, config.type.primaryColorHex))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(z, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("Z", z, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, z, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(z, config.midLevel)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(z, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
-                    levels = listOf(-2.0, 0.0, 2.0)
+                    lines,
+                    levels = listOf(config.lowerLevel, config.midLevel, config.upperLevel).distinct().sorted()
                 )
             }
 
-            IndicatorType.ATR -> ComputedIndicator(
-                config,
-                listOf(IndicatorLine("ATR", atr(candles, p), config.type.primaryColorHex))
-            )
+            IndicatorType.ATR -> {
+                val line = atrWithMethod(candles, p, config.maType)
+                val base = listOf(IndicatorLine("ATR", line, config.lineColorHex))
+                val lines = if (config.crossoverMode == CrossoverMode.MA) {
+                    withOscillatorMaCrossover(base, line, config)
+                } else base
+                ComputedIndicator(config, lines)
+            }
 
             IndicatorType.BBW -> {
-                val mid = sma(src, p)
+                val mid = computeMa(src, config.maType, p)
                 val sd = stdDev(src, p, mid)
                 val bbw = src.indices.map { i ->
                     val m = mid[i]; val d = sd[i]
                     if (m != null && d != null && m > 0.0) (2.0 * config.mult * d / m) * 100.0 else null
                 }
-                ComputedIndicator(
-                    config,
-                    listOf(IndicatorLine("BBW%", bbw, config.type.primaryColorHex))
-                )
+                val base = listOf(IndicatorLine("BBW%", bbw, config.lineColorHex))
+                val lines = if (config.crossoverMode == CrossoverMode.MA) {
+                    withOscillatorMaCrossover(base, bbw, config)
+                } else base
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.CMF -> {
@@ -1091,11 +1383,15 @@ object IndicatorEngine {
                     }
                     cmf[i] = if (sumVol > 0.0) sumMfv / sumVol else 0.0
                 }
-                val base = listOf(IndicatorLine("CMF", cmf, config.type.primaryColorHex, isArea = true))
-                val extra = if (config.crossoverMode == CrossoverMode.SIGNAL) buildLevelCrossoverLines(cmf, 0.0) else emptyList()
+                val base = listOf(IndicatorLine("CMF", cmf, config.lineColorHex, isArea = true))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, cmf, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(cmf, 0.0)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    base + extra,
+                    lines,
                     levels = listOf(0.0),
                     rangeMin = -1.0,
                     rangeMax = 1.0
@@ -1105,7 +1401,7 @@ object IndicatorEngine {
             IndicatorType.MFI -> {
                 val mfi = MutableList<Double?>(candles.size) { null }
                 if (candles.size > p) {
-                    val tp = candles.map { (it.h + it.l + it.c) / 3.0 }
+                    val tp = src
                     val rmf = DoubleArray(candles.size) { tp[it] * candles[it].v }
                     for (i in p until candles.size) {
                         var pos = 0.0; var neg = 0.0
@@ -1116,10 +1412,17 @@ object IndicatorEngine {
                         mfi[i] = if (neg == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + pos / neg)
                     }
                 }
+                val base = listOf(IndicatorLine("MFI", mfi, config.lineColorHex))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, mfi, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(mfi, config.midLevel)
+                    CrossoverMode.LEVELS -> base + buildObOsCrossoverLines(mfi, config.upperLevel, config.lowerLevel)
+                    else -> base
+                }
                 ComputedIndicator(
                     config,
-                    listOf(IndicatorLine("MFI", mfi, config.type.primaryColorHex)),
-                    levels = listOf(20.0, 80.0),
+                    lines,
+                    levels = listOf(config.lowerLevel, config.midLevel, config.upperLevel).distinct().sorted(),
                     rangeMin = 0.0,
                     rangeMax = 100.0
                 )
@@ -1127,14 +1430,18 @@ object IndicatorEngine {
 
             IndicatorType.OBV -> {
                 var obv = 0.0
-                val line = candles.mapIndexed { i, c ->
+                val line = src.mapIndexed { i, v ->
                     if (i > 0) {
-                        if (c.c > candles[i - 1].c) obv += c.v
-                        else if (c.c < candles[i - 1].c) obv -= c.v
+                        if (v > src[i - 1]) obv += candles[i].v
+                        else if (v < src[i - 1]) obv -= candles[i].v
                     }
-                    obv
+                    obv as Double?
                 }
-                ComputedIndicator(config, listOf(IndicatorLine("OBV", line, config.type.primaryColorHex)))
+                val base = listOf(IndicatorLine("OBV", line, config.lineColorHex))
+                val lines = if (config.crossoverMode == CrossoverMode.MA) {
+                    withOscillatorMaCrossover(base, line, config)
+                } else base
+                ComputedIndicator(config, lines)
             }
 
             IndicatorType.CVD -> {
@@ -1142,11 +1449,17 @@ object IndicatorEngine {
                 val line = candles.map { c ->
                     val range = c.h - c.l
                     if (range > 0) cvd += c.v * (((c.c - c.l) - (c.h - c.c)) / range)
-                    cvd
+                    cvd as Double?
+                }
+                val base = listOf(IndicatorLine("CVD", line, config.lineColorHex, isArea = true))
+                val lines = when (config.crossoverMode) {
+                    CrossoverMode.MA -> withOscillatorMaCrossover(base, line, config)
+                    CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(line, 0.0)
+                    else -> base
                 }
                 ComputedIndicator(
                     config,
-                    listOf(IndicatorLine("CVD", line, config.type.primaryColorHex, isArea = true)),
+                    lines,
                     levels = listOf(0.0)
                 )
             }

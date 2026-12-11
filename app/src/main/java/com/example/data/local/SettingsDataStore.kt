@@ -17,6 +17,7 @@ import com.example.model.IndicatorMaType
 import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
 import com.example.model.LayoutPreset
+import com.example.model.PivotMethod
 import com.example.model.TimeframeSpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -236,13 +237,23 @@ class SettingsDataStore(private val context: Context) {
                     put("period", ind.period)
                     put("period2", ind.period2)
                     put("period3", ind.period3)
+                    put("period4", ind.period4)
                     put("mult", ind.mult)
+                    put("mult2", ind.mult2)
                     put("visible", ind.visible)
                     put("source", ind.source.id)
                     put("crossoverMode", ind.crossoverMode.id)
                     put("crossoverPeriod", ind.crossoverPeriod)
                     put("crossoverMaType", ind.crossoverMaType.id)
                     put("maType", ind.maType.id)
+                    put("upperLevel", ind.upperLevel)
+                    put("midLevel", ind.midLevel)
+                    put("lowerLevel", ind.lowerLevel)
+                    put("showSecondary", ind.showSecondary)
+                    put("pivotMethod", ind.pivotMethod.id)
+                    put("lineColorHex", ind.lineColorHex)
+                    put("secondaryColorHex", ind.secondaryColorHex)
+                    put("tertiaryColorHex", ind.tertiaryColorHex)
                 }
             )
         }
@@ -283,13 +294,23 @@ class SettingsDataStore(private val context: Context) {
                             period = o.optInt("period", type.defaultPeriod),
                             period2 = o.optInt("period2", type.defaultPeriod2),
                             period3 = o.optInt("period3", type.defaultPeriod3),
+                            period4 = o.optInt("period4", type.defaultPeriod4),
                             mult = o.optDouble("mult", type.defaultMult),
+                            mult2 = o.optDouble("mult2", type.defaultMult2()),
                             visible = o.optBoolean("visible", true),
                             source = if (o.has("source")) IndicatorSource.fromId(o.optString("source")) else type.defaultSource(),
                             crossoverMode = CrossoverMode.fromId(o.optString("crossoverMode", CrossoverMode.OFF.id)),
                             crossoverPeriod = o.optInt("crossoverPeriod", type.defaultCrossoverPeriod()),
                             crossoverMaType = if (o.has("crossoverMaType")) IndicatorMaType.fromId(o.optString("crossoverMaType")) else type.defaultCrossoverMaType(),
-                            maType = IndicatorMaType.fromId(o.optString("maType", IndicatorMaType.EMA.id))
+                            maType = if (o.has("maType")) IndicatorMaType.fromId(o.optString("maType")) else type.defaultMaType(),
+                            upperLevel = o.optDouble("upperLevel", type.defaultUpperLevel()),
+                            midLevel = o.optDouble("midLevel", type.defaultMidLevel()),
+                            lowerLevel = o.optDouble("lowerLevel", type.defaultLowerLevel()),
+                            showSecondary = if (o.has("showSecondary")) o.optBoolean("showSecondary") else type != IndicatorType.VWAP,
+                            pivotMethod = PivotMethod.fromId(o.optString("pivotMethod", PivotMethod.STANDARD.id)),
+                            lineColorHex = if (o.has("lineColorHex")) o.optLong("lineColorHex") else type.primaryColorHex,
+                            secondaryColorHex = if (o.has("secondaryColorHex")) o.optLong("secondaryColorHex") else type.secondaryColorHex,
+                            tertiaryColorHex = if (o.has("tertiaryColorHex")) o.optLong("tertiaryColorHex") else type.tertiaryColorHex
                         )
                     )
                 }

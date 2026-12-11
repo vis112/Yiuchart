@@ -71,6 +71,7 @@ import com.example.model.ChartType
 import com.example.model.ComputedIndicator
 import com.example.model.CrosshairMode
 import com.example.model.DrawingTool
+import com.example.model.IndicatorConfig
 import com.example.model.IndicatorMarkerType
 import com.example.model.PriceAlert
 import com.example.model.TimeframeSpec
@@ -140,6 +141,7 @@ fun ChartCanvas(
     onDrawingDelete: (String) -> Unit,
     onToggleAutoScale: (() -> Unit)? = null,
     onToggleLogScale: (() -> Unit)? = null,
+    onIndicatorClick: ((IndicatorConfig) -> Unit)? = null,
     chartKey: String = "",
     loadingMoreHistory: Boolean = false,
     hasMoreHistory: Boolean = true,
@@ -191,6 +193,7 @@ fun ChartCanvas(
     val latestHasMoreHistory by rememberUpdatedState(hasMoreHistory)
     val latestLoadingMoreHistory by rememberUpdatedState(loadingMoreHistory)
     val latestOnLoadMoreHistory by rememberUpdatedState(onLoadMoreHistory)
+    val latestOnIndicatorClick by rememberUpdatedState(onIndicatorClick)
 
     LaunchedEffect(chartKey) {
         if (chartKey.isNotEmpty() && chartKey != activeResetKey) {
@@ -884,6 +887,20 @@ fun ChartCanvas(
                                         }
                                     }
                                 }
+                            } else if (!moved && !multiTouch && !grabbingXh && elapsed < 360 &&
+                                downPos.x <= plotW && downPos.y > mainH && downPos.y < (totalH - timeH)
+                            ) {
+                                val activeOsc = latestOscillators.filter { it.config.visible }
+                                val oscHeightEach = if (activeOsc.isNotEmpty()) min(84.dp.toPx(), totalH * 0.21f) else 0f
+                                if (oscHeightEach > 0f) {
+                                    val oscIdx = ((downPos.y - mainH) / oscHeightEach).toInt()
+                                    if (oscIdx in activeOsc.indices) {
+                                        val paneTop = mainH + oscIdx * oscHeightEach
+                                        if (downPos.y - paneTop <= 28.dp.toPx() && downPos.x <= 210.dp.toPx()) {
+                                            latestOnIndicatorClick?.invoke(activeOsc[oscIdx].config)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1363,6 +1380,11 @@ fun ChartCanvas(
                             if (osc.rangeMax == null) oHi = max(oHi, v)
                         }
                     }
+                    for (lvl in osc.levels) {
+                        if (!lvl.isFinite()) continue
+                        if (osc.rangeMin == null) oLo = min(oLo, lvl)
+                        if (osc.rangeMax == null) oHi = max(oHi, lvl)
+                    }
                     if (!oLo.isFinite() || !oHi.isFinite() || oHi <= oLo) {
                         oLo = -1.0; oHi = 1.0
                     } else {
@@ -1429,6 +1451,17 @@ fun ChartCanvas(
                                     size = Size(hw, max(1.5f, abs(vy - zeroY)))
                                 )
                             }
+                        } else if (line.isDots) {
+                            val r = max(2f, min(3.8f, barSpacing * 0.15f))
+                            val dotCol = Color(line.colorHex)
+                            for (i in loIdx..hiIdx) {
+                                val v = line.data.getOrNull(i) ?: continue
+                                val vx = xOf(i.toFloat())
+                                val vy = oy(v)
+                                if (vy in paneTop..paneBottom && vx in 0f..plotW) {
+                                    drawCircle(dotCol, radius = r, center = Offset(vx, vy))
+                                }
+                            }
                         } else {
                             reusableLinePath.reset()
                             var started = false
@@ -1439,20 +1472,59 @@ fun ChartCanvas(
                                 val vy = oy(v)
                                 if (!started) { reusableLinePath.moveTo(vx, vy); started = true } else reusableLinePath.lineTo(vx, vy)
                             }
-                            if (started) drawPath(reusableLinePath, Color(line.colorHex), style = Stroke(width = 1.7f))
+                            if (started) {
+                                drawPath(
+                                    reusableLinePath,
+                                    Color(line.colorHex),
+                                    style = Stroke(
+                                        width = if (line.isDashed) 1.5f else 1.8f,
+                                        cap = StrokeCap.Round,
+                                        pathEffect = if (line.isDashed) PathEffect.dashPathEffect(floatArrayOf(9f, 5f)) else null
+                                    )
+                                )
+                            }
                         }
                     }
 
                     val oscLabel = osc.config.displayLabel()
+                    val indCol = Color(osc.config.lineColorHex)
                     val m = textCache.getOrPut("osc_lbl:$oscLabel") {
                         textMeasurer.measure(
-                            oscLabel,
-                            TextStyle(fontFamily = PlusJakartaSans, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = palette.muted),
+                            "$oscLabel  ⚙",
+                            TextStyle(fontFamily = PlusJakartaSans, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = palette.ink),
                             maxLines = 1,
                             softWrap = false
                         )
                     }
-                    drawText(m, topLeft = Offset(8.dp.toPx(), paneTop + 4.dp.toPx()))
+                    val padH = 6.dp.toPx()
+                    val padV = 2.5.dp.toPx()
+                    val dotR = 2.5.dp.toPx()
+                    val badgeX = 6.dp.toPx()
+                    val badgeY = paneTop + 3.dp.toPx()
+                    val badgeW = padH * 2 + dotR * 2 + 5.dp.toPx() + m.size.width
+                    val badgeH = m.size.height + padV * 2
+                    drawRoundRect(
+                        color = palette.surface.copy(alpha = 0.88f),
+                        topLeft = Offset(badgeX, badgeY),
+                        size = Size(badgeW, badgeH),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                    )
+                    drawRoundRect(
+                        color = indCol.copy(alpha = 0.5f),
+                        topLeft = Offset(badgeX, badgeY),
+                        size = Size(badgeW, badgeH),
+                        cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                        style = Stroke(1f)
+                    )
+                    drawCircle(
+                        color = indCol,
+                        radius = dotR,
+                        center = Offset(badgeX + padH + dotR, badgeY + badgeH / 2f)
+                    )
+                    drawText(
+                        m,
+                        topLeft = Offset(badgeX + padH + dotR * 2 + 5.dp.toPx(), badgeY + padV)
+                    )
                 }
 
                 // Right-axis scale values for oscillator pane

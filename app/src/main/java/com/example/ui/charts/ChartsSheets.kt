@@ -87,6 +87,7 @@ import com.example.model.IndicatorConfig
 import com.example.model.IndicatorMaType
 import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
+import com.example.model.PivotMethod
 import com.example.model.ReplayState
 import com.example.ui.components.FilterChipPill
 import com.example.ui.theme.JetBrainsMono
@@ -219,7 +220,7 @@ fun IndicatorsSheet(
                                 modifier = Modifier
                                     .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(Color(cfg.type.primaryColorHex))
+                                    .background(Color(cfg.lineColorHex))
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -336,31 +337,51 @@ fun IndicatorSettingsDialog(
     val showPeriod1 = type.defaultPeriod > 0 && type != IndicatorType.PSAR
     val showPeriod2 = type.defaultPeriod2 > 0
     val showPeriod3 = type.defaultPeriod3 > 0
+    val showPeriod4 = type.defaultPeriod4 > 0
+    val showSecondaryToggle = type == IndicatorType.DONCHIAN || type == IndicatorType.VWAP
+    val showMult2 = type == IndicatorType.PSAR
+    val showPivotMethod = type == IndicatorType.PIVOTS
+    val showBasisMa = type.supportsBasisMaType
+    val supportedCrossovers = type.supportedCrossoverModes
+
+    var p1Text by remember(config.id) { mutableStateOf(config.period.toString()) }
+    var p2Text by remember(config.id) { mutableStateOf(config.period2.toString()) }
+    var p3Text by remember(config.id) { mutableStateOf(config.period3.toString()) }
+    var p4Text by remember(config.id) { mutableStateOf(config.period4.toString()) }
+    var multText by remember(config.id) {
+        mutableStateOf(
+            when (type) {
+                IndicatorType.PSAR -> String.format(Locale.US, "%.2f", config.mult)
+                IndicatorType.CCI -> String.format(Locale.US, "%.3f", config.mult)
+                else -> String.format(Locale.US, "%.1f", config.mult)
+            }
+        )
+    }
+    var mult2Text by remember(config.id) { mutableStateOf(String.format(Locale.US, "%.2f", config.mult2)) }
+    var selectedSource by remember(config.id) { mutableStateOf(config.source) }
+    var selectedMaType by remember(config.id) { mutableStateOf(config.maType) }
+    var selectedCrossover by remember(config.id) { mutableStateOf(config.crossoverMode) }
+    var crossPeriodText by remember(config.id) { mutableStateOf(config.crossoverPeriod.toString()) }
+    var crossMaType by remember(config.id) { mutableStateOf(config.crossoverMaType) }
+    var upperText by remember(config.id) { mutableStateOf(formatLevelNum(config.upperLevel, type)) }
+    var midText by remember(config.id) { mutableStateOf(formatLevelNum(config.midLevel, type)) }
+    var lowerText by remember(config.id) { mutableStateOf(formatLevelNum(config.lowerLevel, type)) }
+    var showSecondary by remember(config.id) { mutableStateOf(config.showSecondary) }
+    var pivotMethod by remember(config.id) { mutableStateOf(config.pivotMethod) }
+    var lineColorHex by remember(config.id) { mutableStateOf(config.lineColorHex) }
+    var secondaryColorHex by remember(config.id) { mutableStateOf(config.secondaryColorHex) }
+    var tertiaryColorHex by remember(config.id) { mutableStateOf(config.tertiaryColorHex) }
+    var visible by remember(config.id) { mutableStateOf(config.visible) }
+
     val showMult = type in setOf(
         IndicatorType.SUPERTREND,
         IndicatorType.PSAR,
         IndicatorType.BB,
         IndicatorType.KELTNER,
         IndicatorType.ENVELOPE,
-        IndicatorType.BBW
-    )
-    val supportedCrossovers = type.supportedCrossoverModes
-
-    var p1Text by remember(config.id) { mutableStateOf(config.period.toString()) }
-    var p2Text by remember(config.id) { mutableStateOf(config.period2.toString()) }
-    var p3Text by remember(config.id) { mutableStateOf(config.period3.toString()) }
-    var multText by remember(config.id) {
-        mutableStateOf(
-            if (type == IndicatorType.PSAR) String.format(Locale.US, "%.2f", config.mult)
-            else String.format(Locale.US, "%.1f", config.mult)
-        )
-    }
-    var selectedSource by remember(config.id) { mutableStateOf(config.source) }
-    var selectedMaType by remember(config.id) { mutableStateOf(config.maType) }
-    var selectedCrossover by remember(config.id) { mutableStateOf(config.crossoverMode) }
-    var crossPeriodText by remember(config.id) { mutableStateOf(config.crossoverPeriod.toString()) }
-    var crossMaType by remember(config.id) { mutableStateOf(config.crossoverMaType) }
-    var visible by remember(config.id) { mutableStateOf(config.visible) }
+        IndicatorType.BBW,
+        IndicatorType.CCI
+    ) || (type == IndicatorType.VWAP && showSecondary)
 
     val p1Label = when (type) {
         IndicatorType.MACD -> "Fast Length"
@@ -385,7 +406,7 @@ fun IndicatorSettingsDialog(
     val p3Label = when (type) {
         IndicatorType.MACD -> "Signal Smoothing"
         IndicatorType.ICHIMOKU -> "Leading Span B"
-        IndicatorType.STOCH_RSI -> "%K Smoothing"
+        IndicatorType.STOCH, IndicatorType.STOCH_RSI -> "%K Smoothing"
         IndicatorType.UO -> "Long Period"
         IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Slow Length"
         else -> "Period 3"
@@ -393,9 +414,31 @@ fun IndicatorSettingsDialog(
     val multLabel = when (type) {
         IndicatorType.PSAR -> "Acceleration Step"
         IndicatorType.ENVELOPE -> "Deviation %"
-        IndicatorType.BB, IndicatorType.BBW -> "StdDev Multiplier"
+        IndicatorType.BB, IndicatorType.BBW, IndicatorType.VWAP -> "StdDev Multiplier"
+        IndicatorType.CCI -> "Constant (0.015)"
         else -> "Multiplier"
     }
+
+    val hasMidLevel = type in setOf(
+        IndicatorType.RSI, IndicatorType.CCI, IndicatorType.WILLR,
+        IndicatorType.UO, IndicatorType.ZSCORE, IndicatorType.MFI
+    )
+    val levelStep = if (type == IndicatorType.ZSCORE) 0.5 else 5.0
+    val levelDecimals = if (type == IndicatorType.ZSCORE) 1 else 0
+
+    val hasSecondaryColor = selectedCrossover == CrossoverMode.MA || type in setOf(
+        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
+        IndicatorType.SUPERTREND, IndicatorType.ICHIMOKU, IndicatorType.PIVOTS,
+        IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.DONCHIAN,
+        IndicatorType.ENVELOPE, IndicatorType.MACD, IndicatorType.STOCH,
+        IndicatorType.STOCH_RSI, IndicatorType.ADX, IndicatorType.AROON
+    )
+    val hasTertiaryColor = type in setOf(
+        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
+        IndicatorType.ICHIMOKU, IndicatorType.PIVOTS, IndicatorType.BB,
+        IndicatorType.KELTNER, IndicatorType.DONCHIAN, IndicatorType.ENVELOPE,
+        IndicatorType.VWAP, IndicatorType.MACD, IndicatorType.ADX
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -411,7 +454,7 @@ fun IndicatorSettingsDialog(
                     modifier = Modifier
                         .size(12.dp)
                         .clip(CircleShape)
-                        .background(Color(type.primaryColorHex))
+                        .background(Color(lineColorHex))
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -427,16 +470,26 @@ fun IndicatorSettingsDialog(
                         p1Text = type.defaultPeriod.toString()
                         p2Text = type.defaultPeriod2.toString()
                         p3Text = type.defaultPeriod3.toString()
-                        multText = if (type == IndicatorType.PSAR) {
-                            String.format(Locale.US, "%.2f", type.defaultMult)
-                        } else {
-                            String.format(Locale.US, "%.1f", type.defaultMult)
+                        p4Text = type.defaultPeriod4.toString()
+                        multText = when (type) {
+                            IndicatorType.PSAR -> String.format(Locale.US, "%.2f", type.defaultMult)
+                            IndicatorType.CCI -> String.format(Locale.US, "%.3f", type.defaultMult)
+                            else -> String.format(Locale.US, "%.1f", type.defaultMult)
                         }
+                        mult2Text = String.format(Locale.US, "%.2f", type.defaultMult2())
                         selectedSource = type.defaultSource()
-                        selectedMaType = IndicatorMaType.EMA
+                        selectedMaType = type.defaultMaType()
                         selectedCrossover = CrossoverMode.OFF
                         crossPeriodText = type.defaultCrossoverPeriod().toString()
                         crossMaType = type.defaultCrossoverMaType()
+                        upperText = formatLevelNum(type.defaultUpperLevel(), type)
+                        midText = formatLevelNum(type.defaultMidLevel(), type)
+                        lowerText = formatLevelNum(type.defaultLowerLevel(), type)
+                        showSecondary = type != IndicatorType.VWAP
+                        pivotMethod = PivotMethod.STANDARD
+                        lineColorHex = type.primaryColorHex
+                        secondaryColorHex = type.secondaryColorHex
+                        tertiaryColorHex = type.tertiaryColorHex
                         visible = true
                     },
                     modifier = Modifier.testTag("indicator_settings_reset")
@@ -452,8 +505,22 @@ fun IndicatorSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
-                if (type == IndicatorType.TRIPLE_MA) {
-                    Text("MA METHOD", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (showPivotMethod) {
+                    Text("PIVOT METHOD", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PivotMethod.entries.forEach { pm ->
+                            FilterChipPill(pm.label, pivotMethod == pm) {
+                                pivotMethod = pm
+                            }
+                        }
+                    }
+                }
+
+                if (showBasisMa) {
+                    Text(type.maMethodLabel, color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -472,7 +539,7 @@ fun IndicatorSettingsDialog(
                         valueText = p1Text,
                         onValueChange = { p1Text = it },
                         min = 1,
-                        max = 300,
+                        max = 500,
                         testTag = "indicator_param_p1"
                     )
                 }
@@ -482,7 +549,7 @@ fun IndicatorSettingsDialog(
                         valueText = p2Text,
                         onValueChange = { p2Text = it },
                         min = 1,
-                        max = 300,
+                        max = 500,
                         testTag = "indicator_param_p2"
                     )
                 }
@@ -492,8 +559,25 @@ fun IndicatorSettingsDialog(
                         valueText = p3Text,
                         onValueChange = { p3Text = it },
                         min = 1,
-                        max = 300,
+                        max = 500,
                         testTag = "indicator_param_p3"
+                    )
+                }
+                if (showPeriod4) {
+                    IntParameterRow(
+                        label = "%D Smoothing",
+                        valueText = p4Text,
+                        onValueChange = { p4Text = it },
+                        min = 1,
+                        max = 100,
+                        testTag = "indicator_param_p4"
+                    )
+                }
+                if (showSecondaryToggle) {
+                    SettingToggleRow(
+                        label = if (type == IndicatorType.DONCHIAN) "Show midline basis" else "Show ±StdDev bands",
+                        checked = showSecondary,
+                        onChange = { showSecondary = it }
                     )
                 }
                 if (showMult) {
@@ -501,11 +585,39 @@ fun IndicatorSettingsDialog(
                         label = multLabel,
                         valueText = multText,
                         onValueChange = { multText = it },
-                        step = if (type == IndicatorType.PSAR) 0.01 else 0.5,
-                        min = if (type == IndicatorType.PSAR) 0.005 else 0.1,
-                        max = if (type == IndicatorType.PSAR) 0.2 else 25.0,
-                        decimals = if (type == IndicatorType.PSAR) 2 else 1,
+                        step = when (type) {
+                            IndicatorType.PSAR -> 0.01
+                            IndicatorType.CCI -> 0.005
+                            else -> 0.5
+                        },
+                        min = when (type) {
+                            IndicatorType.PSAR -> 0.005
+                            IndicatorType.CCI -> 0.005
+                            else -> 0.1
+                        },
+                        max = when (type) {
+                            IndicatorType.PSAR -> 0.2
+                            IndicatorType.CCI -> 0.1
+                            else -> 25.0
+                        },
+                        decimals = when (type) {
+                            IndicatorType.PSAR -> 2
+                            IndicatorType.CCI -> 3
+                            else -> 1
+                        },
                         testTag = "indicator_param_mult"
+                    )
+                }
+                if (showMult2) {
+                    DoubleParameterRow(
+                        label = "Max Acceleration (AF)",
+                        valueText = mult2Text,
+                        onValueChange = { mult2Text = it },
+                        step = 0.02,
+                        min = 0.05,
+                        max = 0.60,
+                        decimals = 2,
+                        testTag = "indicator_param_mult2"
                     )
                 }
 
@@ -524,22 +636,68 @@ fun IndicatorSettingsDialog(
                     }
                 }
 
+                if (type.hasEditableUpperLowerLevels || type.hasSingleThresholdLevel) {
+                    HorizontalDivider(color = YcLine)
+                    Text("LEVELS & THRESHOLDS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    if (type.hasSingleThresholdLevel) {
+                        DoubleParameterRow(
+                            label = "Trend Threshold",
+                            valueText = upperText,
+                            onValueChange = { upperText = it },
+                            step = 5.0,
+                            min = 5.0,
+                            max = 80.0,
+                            decimals = 0,
+                            testTag = "indicator_param_upper_level"
+                        )
+                    } else {
+                        DoubleParameterRow(
+                            label = "Overbought / Upper",
+                            valueText = upperText,
+                            onValueChange = { upperText = it },
+                            step = levelStep,
+                            min = -500.0,
+                            max = 500.0,
+                            decimals = levelDecimals,
+                            allowNegative = true,
+                            testTag = "indicator_param_upper_level"
+                        )
+                        if (hasMidLevel) {
+                            DoubleParameterRow(
+                                label = "Midline",
+                                valueText = midText,
+                                onValueChange = { midText = it },
+                                step = levelStep,
+                                min = -500.0,
+                                max = 500.0,
+                                decimals = levelDecimals,
+                                allowNegative = true,
+                                testTag = "indicator_param_mid_level"
+                            )
+                        }
+                        DoubleParameterRow(
+                            label = "Oversold / Lower",
+                            valueText = lowerText,
+                            onValueChange = { lowerText = it },
+                            step = levelStep,
+                            min = -500.0,
+                            max = 500.0,
+                            decimals = levelDecimals,
+                            allowNegative = true,
+                            testTag = "indicator_param_lower_level"
+                        )
+                    }
+                }
+
                 if (supportedCrossovers.isNotEmpty()) {
                     HorizontalDivider(color = YcLine)
-                    Text("CROSSOVERS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("MA & CROSSOVERS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         supportedCrossovers.forEach { mode ->
-                            val label = when {
-                                mode == CrossoverMode.SIGNAL && type in setOf(
-                                    IndicatorType.RSI, IndicatorType.CCI, IndicatorType.ROC,
-                                    IndicatorType.MOM, IndicatorType.AO, IndicatorType.TRIX,
-                                    IndicatorType.ZSCORE, IndicatorType.CMF
-                                ) -> "Midline Cross"
-                                else -> mode.label
-                            }
+                            val label = crossoverOptionLabel(type, mode)
                             FilterChipPill(label, selectedCrossover == mode) {
                                 selectedCrossover = mode
                             }
@@ -547,7 +705,7 @@ fun IndicatorSettingsDialog(
                     }
 
                     if (selectedCrossover == CrossoverMode.MA) {
-                        Text("CROSSOVER MA", color = YcMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        Text("CROSSOVER MA TYPE", color = YcMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -559,22 +717,61 @@ fun IndicatorSettingsDialog(
                             }
                         }
                         IntParameterRow(
-                            label = "Cross MA Length",
+                            label = "Crossover MA Length",
                             valueText = crossPeriodText,
                             onValueChange = { crossPeriodText = it },
                             min = 1,
-                            max = 300,
+                            max = 500,
                             testTag = "indicator_param_cross_period"
                         )
                     }
                 }
 
-                if (!showPeriod1 && !showPeriod2 && !showPeriod3 && !showMult && !type.supportsSource && supportedCrossovers.isEmpty()) {
-                    Text(
-                        text = "This indicator uses automatic bar & session calculations without custom inputs.",
-                        color = YcMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
+                HorizontalDivider(color = YcLine)
+                Text("COLORS & STYLE", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                CandleSwatchRow(
+                    label = when (type) {
+                        IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.DONCHIAN, IndicatorType.ENVELOPE -> "Upper Band"
+                        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Fast Line"
+                        IndicatorType.SUPERTREND -> "Bullish Stop"
+                        IndicatorType.PIVOTS -> "Pivot (P)"
+                        else -> "Primary Line"
+                    },
+                    selectedHex = lineColorHex,
+                    testTagPrefix = "ind_primary_color",
+                    onSelect = { lineColorHex = it }
+                )
+                if (hasSecondaryColor) {
+                    CandleSwatchRow(
+                        label = when {
+                            selectedCrossover == CrossoverMode.MA -> "Crossover MA Line"
+                            type in setOf(IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.ENVELOPE) -> "Basis Line"
+                            type == IndicatorType.DONCHIAN -> "Midline"
+                            type in setOf(IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA) -> "Medium Line"
+                            type == IndicatorType.SUPERTREND -> "Bearish Stop"
+                            type == IndicatorType.MACD -> "Signal Line"
+                            type in setOf(IndicatorType.STOCH, IndicatorType.STOCH_RSI) -> "%D Line"
+                            type == IndicatorType.PIVOTS -> "Resistance (R1)"
+                            else -> "Secondary Line"
+                        },
+                        selectedHex = secondaryColorHex,
+                        testTagPrefix = "ind_secondary_color",
+                        onSelect = { secondaryColorHex = it }
+                    )
+                }
+                if (hasTertiaryColor) {
+                    CandleSwatchRow(
+                        label = when (type) {
+                            IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.DONCHIAN, IndicatorType.ENVELOPE -> "Lower Band"
+                            IndicatorType.VWAP -> "StdDev Bands"
+                            IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Slow Line"
+                            IndicatorType.MACD -> "Histogram"
+                            IndicatorType.PIVOTS -> "Support (S1)"
+                            else -> "Third Line"
+                        },
+                        selectedHex = tertiaryColorHex,
+                        testTagPrefix = "ind_tertiary_color",
+                        onSelect = { tertiaryColorHex = it }
                     )
                 }
 
@@ -596,23 +793,38 @@ fun IndicatorSettingsDialog(
                 }
                 Button(
                     onClick = {
-                        val p1 = p1Text.toIntOrNull()?.coerceIn(1, 300) ?: config.period
-                        val p2 = p2Text.toIntOrNull()?.coerceIn(1, 300) ?: config.period2
-                        val p3 = p3Text.toIntOrNull()?.coerceIn(1, 300) ?: config.period3
-                        val mult = multText.toDoubleOrNull()?.coerceIn(0.005, 50.0) ?: config.mult
-                        val crossP = crossPeriodText.toIntOrNull()?.coerceIn(1, 300) ?: config.crossoverPeriod
+                        val p1 = p1Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period
+                        val p2 = p2Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period2
+                        val p3 = p3Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period3
+                        val p4 = p4Text.toIntOrNull()?.coerceIn(1, 100) ?: config.period4
+                        val mult = multText.toDoubleOrNull()?.coerceIn(0.001, 50.0) ?: config.mult
+                        val mult2 = mult2Text.toDoubleOrNull()?.coerceIn(0.05, 0.60) ?: config.mult2
+                        val crossP = crossPeriodText.toIntOrNull()?.coerceIn(1, 500) ?: config.crossoverPeriod
+                        val upper = upperText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.upperLevel
+                        val mid = midText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.midLevel
+                        val lower = lowerText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.lowerLevel
                         onSave(
                             config.copy(
                                 period = if (showPeriod1) p1 else config.period,
                                 period2 = if (showPeriod2) p2 else config.period2,
                                 period3 = if (showPeriod3) p3 else config.period3,
+                                period4 = if (showPeriod4) p4 else config.period4,
                                 mult = if (showMult) mult else config.mult,
+                                mult2 = if (showMult2) mult2 else config.mult2,
                                 visible = visible,
                                 source = if (type.supportsSource) selectedSource else config.source,
                                 crossoverMode = if (supportedCrossovers.isNotEmpty()) selectedCrossover else CrossoverMode.OFF,
                                 crossoverPeriod = crossP,
                                 crossoverMaType = crossMaType,
-                                maType = selectedMaType
+                                maType = selectedMaType,
+                                upperLevel = upper,
+                                midLevel = mid,
+                                lowerLevel = lower,
+                                showSecondary = showSecondary,
+                                pivotMethod = pivotMethod,
+                                lineColorHex = lineColorHex,
+                                secondaryColorHex = secondaryColorHex,
+                                tertiaryColorHex = tertiaryColorHex
                             )
                         )
                     },
@@ -629,6 +841,40 @@ fun IndicatorSettingsDialog(
             }
         }
     )
+}
+
+private fun formatLevelNum(value: Double, type: IndicatorType): String {
+    return if (type == IndicatorType.ZSCORE) {
+        String.format(Locale.US, "%.1f", value)
+    } else {
+        value.roundToInt().toString()
+    }
+}
+
+private fun crossoverOptionLabel(type: IndicatorType, mode: CrossoverMode): String = when (mode) {
+    CrossoverMode.OFF -> "Off"
+    CrossoverMode.MA -> "MA Cross (SMA/EMA/WMA)"
+    CrossoverMode.PRICE -> when (type) {
+        IndicatorType.ICHIMOKU -> "Price × Kijun"
+        IndicatorType.PIVOTS -> "Price × Pivot"
+        IndicatorType.DONCHIAN -> "Price × Mid"
+        else -> "Price Cross"
+    }
+    CrossoverMode.SIGNAL -> when (type) {
+        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Fast × Mid × Slow"
+        IndicatorType.MACD -> "MACD × Signal"
+        IndicatorType.STOCH, IndicatorType.STOCH_RSI -> "%K × %D"
+        IndicatorType.ICHIMOKU -> "Tenkan × Kijun"
+        IndicatorType.ADX -> "+DI × -DI"
+        IndicatorType.AROON -> "Up × Down"
+        IndicatorType.SUPERTREND, IndicatorType.PSAR -> "Trend Flip"
+        else -> "Midline Cross"
+    }
+    CrossoverMode.LEVELS -> when (type) {
+        IndicatorType.MACD -> "Zero Line Cross"
+        IndicatorType.ADX, IndicatorType.AROON -> "Threshold Cross"
+        else -> "OB / OS Cross"
+    }
 }
 
 @Composable
@@ -699,7 +945,8 @@ private fun DoubleParameterRow(
     min: Double,
     max: Double,
     decimals: Int,
-    testTag: String
+    testTag: String,
+    allowNegative: Boolean = false
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -723,11 +970,15 @@ private fun DoubleParameterRow(
         OutlinedTextField(
             value = valueText,
             onValueChange = { raw ->
-                val filtered = raw.filter { it.isDigit() || it == '.' }.take(5)
+                val filtered = raw.filter { ch ->
+                    ch.isDigit() || ch == '.' || (allowNegative && ch == '-')
+                }.take(6)
                 onValueChange(filtered)
             },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (allowNegative) KeyboardType.Text else KeyboardType.Decimal
+            ),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = YcAccent,
                 unfocusedBorderColor = YcLine,
@@ -737,7 +988,7 @@ private fun DoubleParameterRow(
                 unfocusedTextColor = YcInk
             ),
             modifier = Modifier
-                .width(74.dp)
+                .width(78.dp)
                 .testTag(testTag)
         )
         IconButton(

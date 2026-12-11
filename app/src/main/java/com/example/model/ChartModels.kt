@@ -38,10 +38,22 @@ enum class CrossoverMode(val id: String, val label: String) {
     OFF("off", "Off"),
     PRICE("price", "Price Cross"),
     MA("ma", "MA Cross"),
-    SIGNAL("signal", "Line Cross");
+    SIGNAL("signal", "Line Cross"),
+    LEVELS("levels", "OB/OS Cross");
 
     companion object {
         fun fromId(id: String): CrossoverMode = entries.find { it.id == id } ?: OFF
+    }
+}
+
+enum class PivotMethod(val id: String, val label: String) {
+    STANDARD("standard", "Standard"),
+    FIBONACCI("fibonacci", "Fibonacci"),
+    WOODIE("woodie", "Woodie"),
+    CAMARILLA("camarilla", "Camarilla");
+
+    companion object {
+        fun fromId(id: String): PivotMethod = entries.find { it.id == id } ?: STANDARD
     }
 }
 
@@ -78,74 +90,153 @@ enum class IndicatorType(
     TRIPLE_SMA("triple_sma", "Triple SMA", "3SMA", IndicatorCategory.TREND, true, "Three Simple Moving Averages (Fast / Mid / Slow) with crossovers", 9, 21, 50, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF2962FFL, tertiaryColorHex = 0xFF089981L),
     TRIPLE_EMA("triple_ema", "Triple EMA", "3EMA", IndicatorCategory.TREND, true, "Three Exponential Moving Averages (Fast / Mid / Slow) with crossovers", 9, 21, 50, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFF2962FFL, tertiaryColorHex = 0xFFEC407AL),
     TRIPLE_MA("triple_ma", "Triple MA", "3MA", IndicatorCategory.TREND, true, "Three configurable Moving Averages (SMA/EMA/WMA/SMMA/HMA) with crossovers", 10, 20, 50, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF089981L),
-    SUPERTREND("supertrend", "Supertrend", "ST", IndicatorCategory.TREND, true, "ATR-based dynamic trend-following stop overlay", 10, defaultMult = 3.0, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF23645L),
-    PSAR("psar", "Parabolic SAR", "SAR", IndicatorCategory.TREND, true, "Stop-and-reverse trailing trend markers", 2, defaultMult = 0.02, primaryColorHex = 0xFF26C6DAL),
+    SUPERTREND("supertrend", "Supertrend", "ST", IndicatorCategory.TREND, true, "ATR-based dynamic trend-following stop overlay", 10, defaultMult = 3.0, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF23645L, tertiaryColorHex = 0xFFF5A524L),
+    PSAR("psar", "Parabolic SAR", "SAR", IndicatorCategory.TREND, true, "Stop-and-reverse trailing trend markers", 2, defaultMult = 0.02, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
     ICHIMOKU("ichimoku", "Ichimoku Cloud", "Ichi", IndicatorCategory.TREND, true, "Tenkan, Kijun, Senkou Span A/B equilibrium cloud", 9, 26, 52, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF23645L, tertiaryColorHex = 0xFF089981L),
-    PIVOTS("pivots", "Pivot Points Standard", "Pivots", IndicatorCategory.TREND, true, "Classic floor trader Pivot, R1/R2 & S1/S2 levels", 0, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF089981L, tertiaryColorHex = 0xFFF23645L),
+    PIVOTS("pivots", "Pivot Points Standard", "Pivots", IndicatorCategory.TREND, true, "Floor trader Pivot, R1/R2 & S1/S2 levels", 0, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF089981L, tertiaryColorHex = 0xFFF23645L),
 
     // --- Volatility & Price Channels (Overlays) ---
-    BB("bb", "Bollinger Bands", "BB", IndicatorCategory.VOLATILITY, true, "SMA basis with ±K standard deviation bands", 20, defaultMult = 2.0, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF26C6DAL),
-    KELTNER("kc", "Keltner Channels", "KC", IndicatorCategory.VOLATILITY, true, "EMA basis with ±K ATR volatility envelopes", 20, 10, defaultMult = 2.0, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF2962FFL),
-    DONCHIAN("donchian", "Donchian Channels", "DC", IndicatorCategory.VOLATILITY, true, "Highest high / lowest low breakout channel", 20, primaryColorHex = 0xFF26A69AL, secondaryColorHex = 0xFF26A69AL),
-    ENVELOPE("env", "Moving Average Envelope", "Env", IndicatorCategory.VOLATILITY, true, "Fixed-percentage upper/lower bands around SMA", 20, defaultMult = 2.5, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFFAB47BCL),
-    VWAP("vwap", "VWAP", "VWAP", IndicatorCategory.VOLUME, true, "Session volume-weighted average price", 0, primaryColorHex = 0xFFEC407AL, secondaryColorHex = 0xFF2962FFL),
+    BB("bb", "Bollinger Bands", "BB", IndicatorCategory.VOLATILITY, true, "Basis MA with ±K standard deviation bands", 20, defaultMult = 2.0, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF26C6DAL),
+    KELTNER("kc", "Keltner Channels", "KC", IndicatorCategory.VOLATILITY, true, "Basis MA with ±K ATR volatility envelopes", 20, 10, defaultMult = 2.0, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF2962FFL),
+    DONCHIAN("donchian", "Donchian Channels", "DC", IndicatorCategory.VOLATILITY, true, "Highest high / lowest low breakout channel", 20, primaryColorHex = 0xFF26A69AL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF26A69AL),
+    ENVELOPE("env", "Moving Average Envelope", "Env", IndicatorCategory.VOLATILITY, true, "Fixed-percentage upper/lower bands around basis MA", 20, defaultMult = 2.5, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFFAB47BCL),
+    VWAP("vwap", "VWAP", "VWAP", IndicatorCategory.VOLUME, true, "Session volume-weighted average price", 0, defaultMult = 1.5, primaryColorHex = 0xFFEC407AL, secondaryColorHex = 0xFF2962FFL, tertiaryColorHex = 0xFF26C6DAL),
 
     // --- Momentum & Oscillators (Sub-panes) ---
-    RSI("rsi", "Relative Strength Index", "RSI", IndicatorCategory.MOMENTUM, false, "Momentum oscillator bounded 0–100", 14, primaryColorHex = 0xFFAB47BCL),
+    RSI("rsi", "Relative Strength Index", "RSI", IndicatorCategory.MOMENTUM, false, "Momentum oscillator bounded 0–100 with MA & levels", 14, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L),
     MACD("macd", "MACD", "MACD", IndicatorCategory.MOMENTUM, false, "Trend-following momentum (12, 26, 9)", 12, 26, 9, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFF089981L),
-    STOCH("stoch", "Stochastic", "Stoch", IndicatorCategory.MOMENTUM, false, "%K and %D close relative to high-low range", 14, 3, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L),
+    STOCH("stoch", "Stochastic", "Stoch", IndicatorCategory.MOMENTUM, false, "%K and %D close relative to high-low range", 14, 3, 3, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L),
     STOCH_RSI("stochrsi", "Stochastic RSI", "StochRSI", IndicatorCategory.MOMENTUM, false, "Stochastic oscillator applied to RSI values", 14, 14, 3, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
-    CCI("cci", "Commodity Channel Index", "CCI", IndicatorCategory.MOMENTUM, false, "Cyclical deviation from statistical mean", 20, primaryColorHex = 0xFF26A69AL),
-    WILLR("willr", "Williams %R", "%R", IndicatorCategory.MOMENTUM, false, "Overbought/oversold oscillator (-100 to 0)", 14, primaryColorHex = 0xFFEC407AL),
-    ROC("roc", "Rate of Change", "ROC", IndicatorCategory.MOMENTUM, false, "Percentage price change over N bars", 12, primaryColorHex = 0xFF2962FFL),
-    MOM("mom", "Momentum", "Mom", IndicatorCategory.MOMENTUM, false, "Net price difference over N bars", 10, primaryColorHex = 0xFFF5A524L),
-    AO("ao", "Awesome Oscillator", "AO", IndicatorCategory.MOMENTUM, false, "34-bar vs 5-bar median price SMA histogram", 5, 34, primaryColorHex = 0xFF089981L),
-    TRIX("trix", "TRIX", "TRIX", IndicatorCategory.MOMENTUM, false, "1-bar ROC of triple-smoothed EMA", 15, primaryColorHex = 0xFF26C6DAL),
-    UO("uo", "Ultimate Oscillator", "UO", IndicatorCategory.MOMENTUM, false, "Multi-timeframe weighted buying pressure (7/14/28)", 7, 14, 28, primaryColorHex = 0xFFAB47BCL),
+    CCI("cci", "Commodity Channel Index", "CCI", IndicatorCategory.MOMENTUM, false, "Cyclical deviation from statistical mean with MA & levels", 20, defaultMult = 0.015, primaryColorHex = 0xFF26A69AL, secondaryColorHex = 0xFFF5A524L),
+    WILLR("willr", "Williams %R", "%R", IndicatorCategory.MOMENTUM, false, "Overbought/oversold oscillator (-100 to 0)", 14, primaryColorHex = 0xFFEC407AL, secondaryColorHex = 0xFFF5A524L),
+    ROC("roc", "Rate of Change", "ROC", IndicatorCategory.MOMENTUM, false, "Percentage price change over N bars", 12, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L),
+    MOM("mom", "Momentum", "Mom", IndicatorCategory.MOMENTUM, false, "Net price difference over N bars", 10, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF2962FFL),
+    AO("ao", "Awesome Oscillator", "AO", IndicatorCategory.MOMENTUM, false, "34-bar vs 5-bar median price SMA histogram", 5, 34, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L),
+    TRIX("trix", "TRIX", "TRIX", IndicatorCategory.MOMENTUM, false, "1-bar ROC of triple-smoothed EMA", 15, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
+    UO("uo", "Ultimate Oscillator", "UO", IndicatorCategory.MOMENTUM, false, "Multi-timeframe weighted buying pressure (7/14/28)", 7, 14, 28, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L),
     ADX("adx", "ADX / DMI", "ADX", IndicatorCategory.TREND, false, "Average Directional Index with +DI and -DI", 14, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF089981L, tertiaryColorHex = 0xFFF23645L),
     AROON("aroon", "Aroon", "Aroon", IndicatorCategory.TREND, false, "Time since N-bar high (Up) and N-bar low (Down)", 14, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF23645L),
-    ZSCORE("zscore", "Rolling Z-Score", "Z", IndicatorCategory.MOMENTUM, false, "Standard score of price relative to N-bar mean", 30, primaryColorHex = 0xFF2962FFL),
+    ZSCORE("zscore", "Rolling Z-Score", "Z", IndicatorCategory.MOMENTUM, false, "Standard score of price relative to N-bar mean", 30, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L),
 
     // --- Volatility & Volume Sub-panes ---
-    ATR("atr", "Average True Range", "ATR", IndicatorCategory.VOLATILITY, false, "Average true range volatility", 14, primaryColorHex = 0xFFF5A524L),
-    BBW("bbw", "Bollinger Bands Width", "BBW", IndicatorCategory.VOLATILITY, false, "Normalized bandwidth measuring volatility squeeze", 20, defaultMult = 2.0, primaryColorHex = 0xFF26C6DAL),
-    CMF("cmf", "Chaikin Money Flow", "CMF", IndicatorCategory.VOLUME, false, "Volume-weighted accumulation/distribution (-1 to +1)", 20, primaryColorHex = 0xFF089981L),
-    MFI("mfi", "Money Flow Index", "MFI", IndicatorCategory.VOLUME, false, "Volume-weighted RSI (0–100)", 14, primaryColorHex = 0xFFAB47BCL),
-    OBV("obv", "On-Balance Volume", "OBV", IndicatorCategory.VOLUME, false, "Cumulative directional volume flow", 0, primaryColorHex = 0xFF26C6DAL),
-    CVD("cvd", "Cumulative Volume Delta", "CVD", IndicatorCategory.VOLUME, false, "Estimated net buying vs selling volume delta", 0, primaryColorHex = 0xFF089981L);
+    ATR("atr", "Average True Range", "ATR", IndicatorCategory.VOLATILITY, false, "Average true range volatility", 14, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF2962FFL),
+    BBW("bbw", "Bollinger Bands Width", "BBW", IndicatorCategory.VOLATILITY, false, "Normalized bandwidth measuring volatility squeeze", 20, defaultMult = 2.0, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
+    CMF("cmf", "Chaikin Money Flow", "CMF", IndicatorCategory.VOLUME, false, "Volume-weighted accumulation/distribution (-1 to +1)", 20, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L),
+    MFI("mfi", "Money Flow Index", "MFI", IndicatorCategory.VOLUME, false, "Volume-weighted RSI (0–100)", 14, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L),
+    OBV("obv", "On-Balance Volume", "OBV", IndicatorCategory.VOLUME, false, "Cumulative directional volume flow", 0, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
+    CVD("cvd", "Cumulative Volume Delta", "CVD", IndicatorCategory.VOLUME, false, "Estimated net buying vs selling volume delta", 0, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L);
 
     val supportsSource: Boolean
         get() = this in setOf(
             SMA, EMA, WMA, DEMA, TEMA, HMA, SMMA, VWMA,
             TRIPLE_SMA, TRIPLE_EMA, TRIPLE_MA,
-            BB, KELTNER, ENVELOPE, VWAP,
-            RSI, MACD, STOCH_RSI, CCI, ROC, MOM, TRIX, ZSCORE, BBW
+            SUPERTREND, BB, KELTNER, ENVELOPE, VWAP,
+            RSI, MACD, STOCH_RSI, CCI, WILLR, ROC, MOM, AO, TRIX, ZSCORE, BBW, MFI, OBV
         )
+
+    val supportsBasisMaType: Boolean
+        get() = this in setOf(
+            TRIPLE_MA, BB, KELTNER, ENVELOPE, BBW,
+            RSI, MACD, STOCH, STOCH_RSI, ATR, SUPERTREND
+        )
+
+    val maMethodLabel: String
+        get() = when (this) {
+            TRIPLE_MA -> "MA METHOD"
+            BB, ENVELOPE, BBW -> "BASIS MA METHOD"
+            KELTNER -> "BASIS MA METHOD"
+            RSI -> "RSI SMOOTHING METHOD"
+            MACD -> "SIGNAL & LINE MA METHOD"
+            STOCH, STOCH_RSI -> "%D SMOOTHING MA"
+            ATR, SUPERTREND -> "ATR SMOOTHING METHOD"
+            else -> "MA METHOD"
+        }
+
+    val defaultPeriod4: Int
+        get() = when (this) {
+            STOCH_RSI -> 3
+            else -> 0
+        }
+
+    val hasEditableUpperLowerLevels: Boolean
+        get() = this in setOf(RSI, CCI, STOCH, STOCH_RSI, WILLR, UO, AROON, ZSCORE, MFI)
+
+    val hasSingleThresholdLevel: Boolean
+        get() = this == ADX
 
     val supportedCrossoverModes: List<CrossoverMode>
         get() = when (this) {
-            SMA, EMA, WMA, DEMA, TEMA, HMA, SMMA, VWMA, VWAP, BB, KELTNER, ENVELOPE ->
+            SMA, EMA, WMA, DEMA, TEMA, HMA, SMMA, VWMA, VWAP, BB, KELTNER, ENVELOPE, DONCHIAN ->
                 listOf(CrossoverMode.OFF, CrossoverMode.PRICE, CrossoverMode.MA)
             TRIPLE_SMA, TRIPLE_EMA, TRIPLE_MA ->
+                listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.PRICE, CrossoverMode.MA)
+            SUPERTREND, ICHIMOKU ->
+                listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.PRICE, CrossoverMode.MA)
+            PSAR ->
                 listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.PRICE)
-            MACD, STOCH, STOCH_RSI, ICHIMOKU, ADX, AROON,
-            RSI, CCI, ROC, MOM, AO, TRIX, ZSCORE, CMF ->
-                listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL)
-            else -> emptyList()
+            PIVOTS ->
+                listOf(CrossoverMode.OFF, CrossoverMode.PRICE)
+            RSI, CCI, WILLR, UO, ZSCORE, MFI ->
+                listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL, CrossoverMode.LEVELS)
+            MACD, STOCH, STOCH_RSI, ADX, AROON ->
+                listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.MA, CrossoverMode.LEVELS)
+            ROC, MOM, AO, TRIX, CMF, CVD ->
+                listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL)
+            ATR, BBW, OBV ->
+                listOf(CrossoverMode.OFF, CrossoverMode.MA)
         }
 
     fun defaultSource(): IndicatorSource = when (this) {
-        VWAP, CCI -> IndicatorSource.HLC3
+        VWAP, CCI, MFI -> IndicatorSource.HLC3
+        AO -> IndicatorSource.HL2
         else -> IndicatorSource.CLOSE
+    }
+
+    fun defaultMaType(): IndicatorMaType = when (this) {
+        RSI, ATR, SUPERTREND -> IndicatorMaType.SMMA
+        EMA, KELTNER, MACD, TRIPLE_MA -> IndicatorMaType.EMA
+        else -> IndicatorMaType.SMA
+    }
+
+    fun defaultMult2(): Double = when (this) {
+        PSAR -> 0.20
+        else -> 0.0
+    }
+
+    fun defaultUpperLevel(): Double = when (this) {
+        RSI, UO, AROON -> 70.0
+        STOCH, STOCH_RSI, MFI -> 80.0
+        CCI -> 100.0
+        WILLR -> -20.0
+        ADX -> 25.0
+        ZSCORE -> 2.0
+        else -> 0.0
+    }
+
+    fun defaultMidLevel(): Double = when (this) {
+        RSI, UO -> 50.0
+        WILLR -> -50.0
+        else -> 0.0
+    }
+
+    fun defaultLowerLevel(): Double = when (this) {
+        RSI, UO, AROON -> 30.0
+        STOCH, STOCH_RSI, MFI -> 20.0
+        CCI -> -100.0
+        WILLR -> -80.0
+        ZSCORE -> -2.0
+        else -> 0.0
     }
 
     fun defaultCrossoverPeriod(): Int = when (this) {
         EMA -> 200
-        else -> 50
+        SMA, WMA, DEMA, TEMA, HMA, SMMA, VWMA, TRIPLE_SMA, TRIPLE_EMA, TRIPLE_MA,
+        BB, KELTNER, ENVELOPE, DONCHIAN, VWAP, SUPERTREND, ICHIMOKU -> 50
+        else -> 14
     }
 
     fun defaultCrossoverMaType(): IndicatorMaType = when (this) {
-        EMA, DEMA, TEMA, KELTNER -> IndicatorMaType.EMA
+        EMA, DEMA, TEMA, KELTNER, TRIPLE_EMA -> IndicatorMaType.EMA
         WMA -> IndicatorMaType.WMA
         SMMA -> IndicatorMaType.SMMA
         HMA -> IndicatorMaType.HMA
@@ -163,28 +254,41 @@ data class IndicatorConfig(
     val period: Int = type.defaultPeriod,
     val period2: Int = type.defaultPeriod2,
     val period3: Int = type.defaultPeriod3,
+    val period4: Int = type.defaultPeriod4,
     val mult: Double = type.defaultMult,
+    val mult2: Double = type.defaultMult2(),
     val visible: Boolean = true,
     val source: IndicatorSource = type.defaultSource(),
     val crossoverMode: CrossoverMode = CrossoverMode.OFF,
     val crossoverPeriod: Int = type.defaultCrossoverPeriod(),
     val crossoverMaType: IndicatorMaType = type.defaultCrossoverMaType(),
-    val maType: IndicatorMaType = IndicatorMaType.EMA
+    val maType: IndicatorMaType = type.defaultMaType(),
+    val upperLevel: Double = type.defaultUpperLevel(),
+    val midLevel: Double = type.defaultMidLevel(),
+    val lowerLevel: Double = type.defaultLowerLevel(),
+    val showSecondary: Boolean = type != IndicatorType.VWAP,
+    val pivotMethod: PivotMethod = PivotMethod.STANDARD,
+    val lineColorHex: Long = type.primaryColorHex,
+    val secondaryColorHex: Long = type.secondaryColorHex,
+    val tertiaryColorHex: Long = type.tertiaryColorHex
 ) {
     fun displayLabel(): String {
         val base = when (type) {
-            IndicatorType.VWAP, IndicatorType.OBV, IndicatorType.CVD, IndicatorType.PIVOTS -> type.shortName
+            IndicatorType.VWAP, IndicatorType.OBV, IndicatorType.CVD -> type.shortName
+            IndicatorType.PIVOTS -> "${type.shortName} ${pivotMethod.label.take(3)}"
             IndicatorType.BB, IndicatorType.BBW, IndicatorType.SUPERTREND, IndicatorType.ENVELOPE ->
                 "${type.shortName} $period ${"%.1f".format(mult)}"
             IndicatorType.KELTNER -> "${type.shortName} $period $period2 ${"%.1f".format(mult)}"
-            IndicatorType.MACD, IndicatorType.ICHIMOKU, IndicatorType.STOCH_RSI, IndicatorType.UO ->
+            IndicatorType.MACD, IndicatorType.ICHIMOKU, IndicatorType.UO ->
                 "${type.shortName} $period $period2 $period3"
+            IndicatorType.STOCH -> "${type.shortName} $period $period3 $period2"
+            IndicatorType.STOCH_RSI -> "${type.shortName} $period $period2 $period3 $period4"
             IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA ->
                 "${type.shortName} $period/$period2/$period3"
             IndicatorType.TRIPLE_MA ->
                 "3${maType.label} $period/$period2/$period3"
-            IndicatorType.STOCH, IndicatorType.AO -> "${type.shortName} $period $period2"
-            IndicatorType.PSAR -> "${type.shortName} ${"%.2f".format(mult)}"
+            IndicatorType.AO -> "${type.shortName} $period $period2"
+            IndicatorType.PSAR -> "${type.shortName} ${"%.2f".format(mult)}/${"%.2f".format(mult2)}"
             else -> "${type.shortName} $period"
         }
         val srcSuffix = if (type.supportsSource && source != type.defaultSource()) " · ${source.shortLabel}" else ""
@@ -193,6 +297,7 @@ data class IndicatorConfig(
             CrossoverMode.MA -> " × ${crossoverMaType.label}$crossoverPeriod"
             CrossoverMode.PRICE -> " × P"
             CrossoverMode.SIGNAL -> " ×"
+            CrossoverMode.LEVELS -> " × Lvl"
         }
         return "$base$srcSuffix$crossSuffix"
     }

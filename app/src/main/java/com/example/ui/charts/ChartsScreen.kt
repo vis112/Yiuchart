@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -371,47 +373,6 @@ fun ChartsScreen(
                     if (state.settings.drawingsLocked) {
                         BadgeTag("LOCK", YcAmber)
                     }
-                    state.indicators.filter { it.visible }.forEach { ind ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(YcCard)
-                                .border(0.8.dp, Color(ind.type.primaryColorHex).copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                                .clickable { editingIndicator = ind }
-                                .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
-                                .testTag("chart_indicator_chip_${ind.id}")
-                        ) {
-                            Text(
-                                text = ind.displayLabel(),
-                                color = Color(ind.type.primaryColorHex),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = "${ind.displayLabel()} settings",
-                                tint = YcMuted,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { viewModel.removeIndicator(ind.id) }
-                                    .padding(2.dp)
-                                    .testTag("chart_indicator_remove_${ind.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove ${ind.displayLabel()}",
-                                    tint = YcMuted,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                            }
-                        }
-                    }
                 }
 
                 if (state.settings.showCountdown && !state.replay.active && lastCandle != null) {
@@ -421,6 +382,89 @@ fun ChartsScreen(
                         timeframeMs = state.timeframe.ms,
                         timerColor = timerColor
                     )
+                }
+            }
+        }
+
+        // 2b. Dedicated Active Indicators Quick-Customize Strip (always visible on portrait & landscape)
+        if (state.indicators.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(YcBg)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            ) {
+                state.indicators.forEach { ind ->
+                    val indCol = Color(ind.lineColorHex)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (ind.visible) YcCard else YcSurface)
+                            .border(
+                                0.8.dp,
+                                indCol.copy(alpha = if (ind.visible) 0.55f else 0.25f),
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable { editingIndicator = ind }
+                            .padding(start = 6.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
+                            .testTag("chart_indicator_chip_${ind.id}")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(indCol.copy(alpha = if (ind.visible) 1f else 0.4f))
+                        )
+                        Text(
+                            text = ind.displayLabel(),
+                            color = if (ind.visible) YcInk else YcMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "${ind.displayLabel()} settings",
+                            tint = YcAccent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { viewModel.toggleIndicatorVisibility(ind.id) }
+                                .padding(2.dp)
+                                .testTag("chart_indicator_vis_${ind.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (ind.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = if (ind.visible) "Hide ${ind.displayLabel()}" else "Show ${ind.displayLabel()}",
+                                tint = YcMuted,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { viewModel.removeIndicator(ind.id) }
+                                .padding(2.dp)
+                                .testTag("chart_indicator_remove_${ind.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove ${ind.displayLabel()}",
+                                tint = YcMuted,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -531,6 +575,7 @@ fun ChartsScreen(
                         onDrawingDelete = { viewModel.deleteDrawing(it) },
                         onToggleAutoScale = { viewModel.toggleAutoScale() },
                         onToggleLogScale = { viewModel.toggleLogScale() },
+                        onIndicatorClick = { editingIndicator = it },
                         onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) }
                     )
 
@@ -892,6 +937,7 @@ private fun MultiPaneChartGrid(
     onDrawingDelete: (String) -> Unit,
     onToggleAutoScale: () -> Unit,
     onToggleLogScale: () -> Unit,
+    onIndicatorClick: (IndicatorConfig) -> Unit,
     onLoadMoreHistory: (Int) -> Unit
 ) {
     val panes = state.panes
@@ -973,6 +1019,7 @@ private fun MultiPaneChartGrid(
                 onDrawingDelete = onDrawingDelete,
                 onToggleAutoScale = if (!multiPane) onToggleAutoScale else null,
                 onToggleLogScale = if (!multiPane) onToggleLogScale else null,
+                onIndicatorClick = { ind -> if (isActive) onIndicatorClick(ind) },
                 chartKey = "${pane.instrument.key}:${pane.timeframe.id}",
                 loadingMoreHistory = pane.loadingMore,
                 hasMoreHistory = pane.hasMoreHistory,
