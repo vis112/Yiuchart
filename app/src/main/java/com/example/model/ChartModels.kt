@@ -435,7 +435,7 @@ enum class DrawingTool(
             TRENDLINE, RAY, INFO_LINE, TREND_ANGLE, HRAY,
             PARALLEL, FLAT_CHANNEL, DISJOINT_CHANNEL,
             FIB_RET, FIB_EXT, FIB_CHANNEL,
-            LONG_POS, SHORT_POS, PRICE_RANGE
+            LONG_POS, SHORT_POS, PRICE_RANGE, RECTANGLE
         )
 
     val supportsExtendRight: Boolean
@@ -443,7 +443,7 @@ enum class DrawingTool(
             TRENDLINE, INFO_LINE, TREND_ANGLE,
             PARALLEL, FLAT_CHANNEL, DISJOINT_CHANNEL,
             FIB_RET, FIB_EXT, FIB_CHANNEL,
-            LONG_POS, SHORT_POS, PRICE_RANGE
+            LONG_POS, SHORT_POS, PRICE_RANGE, RECTANGLE
         )
 
     companion object {

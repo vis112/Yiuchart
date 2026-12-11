@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -108,6 +110,7 @@ private val POPULAR_TOOLS = listOf(
 
 private enum class SimpleToolTab(val label: String, val category: DrawingCategory?) {
     POPULAR("Popular", null),
+    FAVORITES("★ Fav", null),
     LINES("Lines", DrawingCategory.TREND),
     CHANNELS("Channels", DrawingCategory.CHANNELS),
     FIB("Fib", DrawingCategory.FIB),
@@ -357,6 +360,7 @@ fun TradingViewToolsDrawer(
     visible: Boolean,
     activeCategory: DrawingCategory?,
     activeTool: DrawingTool,
+    favoriteTools: List<DrawingTool> = emptyList(),
     drawingColorHex: Long,
     stayInDrawingMode: Boolean,
     magnetMode: Boolean,
@@ -364,6 +368,7 @@ fun TradingViewToolsDrawer(
     drawingsHidden: Boolean,
     drawingCount: Int,
     onSelectTool: (DrawingTool) -> Unit,
+    onToggleFavorite: (DrawingTool) -> Unit = {},
     onSelectColor: (Long) -> Unit,
     onToggleStayInDrawing: () -> Unit,
     onToggleMagnet: () -> Unit,
@@ -381,8 +386,8 @@ fun TradingViewToolsDrawer(
     }
 
     val density = LocalDensity.current
-    var cardWidthPx by remember { mutableFloatStateOf(with(density) { 196.dp.toPx() }) }
-    var cardHeightPx by remember { mutableFloatStateOf(with(density) { 244.dp.toPx() }) }
+    var cardWidthPx by remember { mutableFloatStateOf(with(density) { 206.dp.toPx() }) }
+    var cardHeightPx by remember { mutableFloatStateOf(with(density) { 280.dp.toPx() }) }
     var offsetX by remember { mutableFloatStateOf(-1f) }
     var offsetY by remember { mutableFloatStateOf(-1f) }
 
@@ -406,8 +411,8 @@ fun TradingViewToolsDrawer(
         Column(
             modifier = Modifier
                 .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-                .width(196.dp)
-                .heightIn(max = 252.dp)
+                .width(206.dp)
+                .heightIn(max = minOf(296.dp, (maxHeight - 12.dp).coerceAtLeast(180.dp)))
                 .onSizeChanged { sz ->
                     cardWidthPx = sz.width.toFloat()
                     cardHeightPx = sz.height.toFloat()
@@ -602,6 +607,66 @@ fun TradingViewToolsDrawer(
                     }
                 }
 
+                // 2b. Compact Favorites Bar
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("drawer_favorites_strip")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "Favorite tools",
+                        tint = YcAmber,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    if (favoriteTools.isEmpty()) {
+                        Text(
+                            text = "Tap ☆ on any tool to favorite",
+                            color = YcMuted,
+                            fontSize = 9.sp
+                        )
+                    } else {
+                        favoriteTools.forEach { fav ->
+                            val isSelected = fav == activeTool
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) YcAccent.copy(alpha = 0.20f) else YcBg)
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (isSelected) YcAccent else YcAmber.copy(alpha = 0.45f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable {
+                                        onSelectTool(fav)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 5.dp, vertical = 2.5.dp)
+                                    .testTag("drawer_fav_chip_${fav.id}")
+                            ) {
+                                TradingViewToolGlyph(
+                                    tool = fav,
+                                    tint = if (isSelected) YcAccent else YcInk,
+                                    size = 11.dp
+                                )
+                                Text(
+                                    text = fav.label,
+                                    color = if (isSelected) YcAccent else YcInk,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 3. Compact Category Chips
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -639,9 +704,10 @@ fun TradingViewToolsDrawer(
                 HorizontalDivider(color = YcLine, thickness = 0.5.dp)
 
                 // 4. Compact 2-column tool grid
-                val toolsForTab = remember(selectedTab) {
+                val toolsForTab = remember(selectedTab, favoriteTools) {
                     when (selectedTab) {
                         SimpleToolTab.POPULAR -> POPULAR_TOOLS
+                        SimpleToolTab.FAVORITES -> favoriteTools
                         SimpleToolTab.ALL -> DrawingTool.entries.filter {
                             it != DrawingTool.CROSSHAIR &&
                                 it != DrawingTool.DOT_CURSOR &&
@@ -651,51 +717,82 @@ fun TradingViewToolsDrawer(
                     }
                 }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 152.dp)
-                ) {
-                    items(toolsForTab, key = { it.id }) { tool ->
-                        val isSelected = tool == activeTool
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 30.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (isSelected) YcAccent.copy(alpha = 0.16f) else YcBg)
-                                .border(
-                                    width = 0.8.dp,
-                                    color = if (isSelected) YcAccent else YcLine,
-                                    shape = RoundedCornerShape(7.dp)
+                if (toolsForTab.isEmpty() && selectedTab == SimpleToolTab.FAVORITES) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 22.dp)
+                    ) {
+                        Text(
+                            text = "No favorite tools yet. Tap ☆ on any tool to pin it here.",
+                            color = YcMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 152.dp)
+                    ) {
+                        items(toolsForTab, key = { it.id }) { tool ->
+                            val isSelected = tool == activeTool
+                            val isFav = tool in favoriteTools
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 30.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) YcAccent.copy(alpha = 0.16f) else YcBg)
+                                    .border(
+                                        width = 0.8.dp,
+                                        color = if (isSelected) YcAccent else YcLine,
+                                        shape = RoundedCornerShape(7.dp)
+                                    )
+                                    .clickable {
+                                        onSelectTool(tool)
+                                        onDismiss()
+                                    }
+                                    .padding(start = 5.dp, end = 3.dp, top = 4.dp, bottom = 4.dp)
+                                    .testTag("drawing_tool_${tool.id}")
+                            ) {
+                                TradingViewToolGlyph(
+                                    tool = tool,
+                                    tint = if (isSelected) YcAccent else YcInk,
+                                    size = 12.dp
                                 )
-                                .clickable {
-                                    onSelectTool(tool)
-                                    onDismiss()
+                                Text(
+                                    text = tool.label,
+                                    color = if (isSelected) YcAccent else YcInk,
+                                    fontSize = 9.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onToggleFavorite(tool) }
+                                        .testTag("drawing_tool_fav_${tool.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFav) Icons.Default.Star else Icons.Default.StarBorder,
+                                        contentDescription = if (isFav) "Remove ${tool.label} from favorites" else "Add ${tool.label} to favorites",
+                                        tint = if (isFav) YcAmber else YcMuted.copy(alpha = 0.65f),
+                                        modifier = Modifier.size(11.dp)
+                                    )
                                 }
-                                .padding(horizontal = 6.dp, vertical = 5.dp)
-                                .testTag("drawing_tool_${tool.id}")
-                        ) {
-                            TradingViewToolGlyph(
-                                tool = tool,
-                                tint = if (isSelected) YcAccent else YcInk,
-                                size = 13.dp
-                            )
-                            Text(
-                                text = tool.label,
-                                color = if (isSelected) YcAccent else YcInk,
-                                fontSize = 9.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            }
                         }
                     }
                 }

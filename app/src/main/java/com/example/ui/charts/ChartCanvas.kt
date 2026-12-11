@@ -2904,7 +2904,17 @@ private fun findHitDrawing(
                     distPointToSegment(pos, farA, farB) <= bodyTol
                 }
             }
-            DrawingTool.RECTANGLE, DrawingTool.ELLIPSE, DrawingTool.GANN_BOX,
+            DrawingTool.RECTANGLE -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
+                    val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
+                    val l = (if (d.extendLeft) 0f else min(x1, x2)) - bodyTol
+                    val r = (if (d.extendRight) plotW else max(x1, x2)) + bodyTol
+                    val t = min(y1, y2) - bodyTol; val b = max(y1, y2) + bodyTol
+                    pos.x in l..r && pos.y in t..b
+                }
+            }
+            DrawingTool.ELLIPSE, DrawingTool.GANN_BOX,
             DrawingTool.DATE_PRICE_RANGE, DrawingTool.MEASURE -> {
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
@@ -3308,8 +3318,10 @@ private fun DrawScope.drawChartDrawings(
             DrawingTool.RECTANGLE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                val tl = Offset(min(x1, x2), min(y1, y2))
-                val sz = Size(abs(x2 - x1), abs(y2 - y1))
+                val left = if (d.extendLeft) -6f else min(x1, x2)
+                val right = if (d.extendRight) plotW + 6f else max(x1, x2)
+                val tl = Offset(min(left, right), min(y1, y2))
+                val sz = Size(abs(right - left), abs(y2 - y1))
                 if (fillA > 0.005f) drawRect(col.copy(alpha = fillA), tl, sz)
                 drawRect(col, tl, sz, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
             }

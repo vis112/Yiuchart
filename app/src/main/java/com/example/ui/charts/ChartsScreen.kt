@@ -181,15 +181,21 @@ fun ChartsScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().background(YcBg)) {
-        // 1. TradingView Top Bar
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(YcBg)) {
+        val isLandscape = maxWidth > maxHeight
+        val topIconBtnSize = if (isLandscape) 25.dp else 29.dp
+        val topSettingsBtnSize = if (isLandscape) 26.dp else 32.dp
+        val topIconGlyphSize = if (isLandscape) 15.dp else 17.dp
+
+        Column(modifier = Modifier.fillMaxSize()) {
+        // 1. TradingView Top Bar (compact single-line in landscape only)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .background(YcSurface)
                 .border(0.5.dp, YcLine)
-                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .padding(horizontal = 6.dp, vertical = if (isLandscape) 2.dp else 5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -198,51 +204,79 @@ fun ChartsScreen(
                     .background(YcCard)
                     .border(1.dp, YcLine, RoundedCornerShape(8.dp))
                     .clickable { pickerTargetPaneIndex = state.activePaneIndex }
-                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                    .padding(horizontal = if (isLandscape) 6.dp else 7.dp, vertical = if (isLandscape) 2.dp else 4.dp)
                     .testTag("chart_symbol_button")
             ) {
-                Icon(Icons.Default.Search, contentDescription = "Select instrument", tint = YcAccent, modifier = Modifier.size(14.dp))
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = "Select instrument",
+                    tint = YcAccent,
+                    modifier = Modifier.size(if (isLandscape) 13.dp else 14.dp)
+                )
                 Spacer(Modifier.width(4.dp))
-                Column {
+                if (isLandscape) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = inst.symbol,
                             color = YcInk,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                         ProductTag(inst.product)
+                        Text(
+                            text = "· ${state.timeframe.label}",
+                            color = YcMuted,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-                    Text(
-                        text = "${inst.source.label} · ${state.timeframe.label}",
-                        color = YcMuted,
-                        fontSize = 9.5.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                } else {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = inst.symbol,
+                                color = YcInk,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            ProductTag(inst.product)
+                        }
+                        Text(
+                            text = "${inst.source.label} · ${state.timeframe.label}",
+                            color = YcMuted,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.width(6.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = ExchangeCatalogData.formatPrice(livePrice, dec),
-                    color = YcInk,
-                    fontFamily = JetBrainsMono,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (isLandscape) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
+                    Text(
+                        text = ExchangeCatalogData.formatPrice(livePrice, dec),
+                        color = YcInk,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     ChangePercentPill(inst.changePercent)
                     val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size}" else ""
                     Text(
@@ -252,11 +286,43 @@ fun ChartsScreen(
                             (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
                         },
                         color = if (state.isSimulated) YcAmber else YcPos,
-                        fontSize = 9.sp,
+                        fontSize = 8.5.sp,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            } else {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = ExchangeCatalogData.formatPrice(livePrice, dec),
+                        color = YcInk,
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ChangePercentPill(inst.changePercent)
+                        val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size}" else ""
+                        Text(
+                            text = if (state.isSimulated) {
+                                "Sim$barCountSuffix"
+                            } else {
+                                (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
+                            },
+                            color = if (state.isSimulated) YcAmber else YcPos,
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -270,22 +336,22 @@ fun ChartsScreen(
                 onClick = {
                     capturedBitmap = ChartCaptureHelper.captureChartBounds(rootView, chartCaptureBounds)
                 },
-                modifier = Modifier.size(29.dp).testTag("chart_screenshot_button")
+                modifier = Modifier.size(topIconBtnSize).testTag("chart_screenshot_button")
             ) {
-                Icon(Icons.Default.PhotoCamera, contentDescription = "Chart snapshot", tint = YcMuted, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.PhotoCamera, contentDescription = "Chart snapshot", tint = YcMuted, modifier = Modifier.size(topIconGlyphSize))
             }
 
             // Multi-chart Layout Picker Button
             Box {
                 IconButton(
                     onClick = { showLayoutSheet = true },
-                    modifier = Modifier.size(29.dp).testTag("chart_layout_button")
+                    modifier = Modifier.size(topIconBtnSize).testTag("chart_layout_button")
                 ) {
                     Icon(
                         Icons.Default.GridView,
                         contentDescription = "Layout options",
                         tint = if (state.settings.layoutPreset != LayoutPreset.SINGLE) YcAccent else YcMuted,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(topIconGlyphSize)
                     )
                 }
                 if (state.settings.layoutPreset.paneCount > 1) {
@@ -307,13 +373,13 @@ fun ChartsScreen(
             Box {
                 IconButton(
                     onClick = { showAlertsPanel = true },
-                    modifier = Modifier.size(29.dp).testTag("chart_alerts_button")
+                    modifier = Modifier.size(topIconBtnSize).testTag("chart_alerts_button")
                 ) {
                     Icon(
                         Icons.Default.NotificationsActive,
                         contentDescription = "Price alerts",
                         tint = if (state.alertsForSymbol.any { it.active }) YcAmber else YcMuted,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(topIconGlyphSize)
                     )
                 }
                 val activeCount = state.alertsForSymbol.count { it.active }
@@ -335,24 +401,24 @@ fun ChartsScreen(
             IconButton(
                 onClick = { showSettings = true },
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(topSettingsBtnSize)
                     .clip(RoundedCornerShape(8.dp))
                     .background(YcCard)
                     .testTag("chart_settings_top_button")
             ) {
-                Icon(Icons.Default.Tune, contentDescription = "Chart settings & customization", tint = YcAccent, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Tune, contentDescription = "Chart settings & customization", tint = YcAccent, modifier = Modifier.size(topIconGlyphSize + 1.dp))
             }
 
             // Fullscreen / Landscape toggle button
             IconButton(
                 onClick = onToggleFullscreen,
-                modifier = Modifier.size(29.dp).testTag("chart_fullscreen_button")
+                modifier = Modifier.size(topIconBtnSize).testTag("chart_fullscreen_button")
             ) {
                 Icon(
                     imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                     contentDescription = if (isFullscreen) "Exit full screen" else "Full screen landscape",
                     tint = if (isFullscreen) YcAccent else YcMuted,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(topIconGlyphSize + 1.dp)
                 )
             }
         }
@@ -371,7 +437,7 @@ fun ChartsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                        .padding(horizontal = 6.dp, vertical = if (isLandscape) 1.dp else 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     val col = if (c.c >= c.o) bullColor else bearColor
@@ -422,7 +488,7 @@ fun ChartsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(YcAccent.copy(alpha = 0.14f))
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .padding(horizontal = 12.dp, vertical = if (isLandscape) 2.dp else 5.dp)
             ) {
                 Text(
                     text = when {
@@ -437,15 +503,38 @@ fun ChartsScreen(
                     },
                     color = YcInk,
                     fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.settings.drawingsLocked) {
-                    TextButton(onClick = { viewModel.toggleDrawingsLocked() }) {
-                        Text("Unlock", color = YcAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                if (isLandscape) {
+                    if (state.settings.drawingsLocked) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { viewModel.toggleDrawingsLocked() }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text("Unlock", color = YcAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
                     }
-                }
-                TextButton(onClick = { viewModel.setDrawingTool(DrawingTool.CROSSHAIR) }) {
-                    Text("Done", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.setDrawingTool(DrawingTool.CROSSHAIR) }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text("Done", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                } else {
+                    if (state.settings.drawingsLocked) {
+                        TextButton(onClick = { viewModel.toggleDrawingsLocked() }) {
+                            Text("Unlock", color = YcAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+                    TextButton(onClick = { viewModel.setDrawingTool(DrawingTool.CROSSHAIR) }) {
+                        Text("Done", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
                 }
             }
         }
@@ -456,9 +545,9 @@ fun ChartsScreen(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            val isLandscape = maxWidth > maxHeight
+            val workspaceLandscape = maxWidth > maxHeight
             Row(modifier = Modifier.fillMaxSize()) {
-                if (isLandscape && state.settings.showLeftRail) {
+                if (workspaceLandscape && state.settings.showLeftRail) {
                     TradingViewLeftRail(
                         activeTool = state.activeTool,
                         selectedCategory = toolsDrawerCategory,
@@ -546,6 +635,7 @@ fun ChartsScreen(
                         visible = toolsDrawerOpen,
                         activeCategory = toolsDrawerCategory,
                         activeTool = state.activeTool,
+                        favoriteTools = state.favoriteTools,
                         drawingColorHex = state.settings.drawingColorHex,
                         stayInDrawingMode = state.settings.stayInDrawingMode,
                         magnetMode = state.settings.magnetMode,
@@ -553,6 +643,7 @@ fun ChartsScreen(
                         drawingsHidden = state.settings.drawingsHidden,
                         drawingCount = state.drawings.size,
                         onSelectTool = { viewModel.setDrawingTool(it) },
+                        onToggleFavorite = { viewModel.toggleFavoriteTool(it) },
                         onSelectColor = { viewModel.setDrawingColor(it) },
                         onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
                         onToggleMagnet = { viewModel.toggleMagnetMode() },
@@ -782,6 +873,7 @@ fun ChartsScreen(
                 onClick = { showSettings = true },
                 testTag = "toolbar_settings"
             )
+        }
         }
     }
 
