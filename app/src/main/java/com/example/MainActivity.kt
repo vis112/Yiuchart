@@ -284,12 +284,8 @@ private fun YouChartMainShell(app: YouChartApp) {
     val isChartScreen = currentRoute == Routes.CHARTS
     val effectiveFullscreen = isChartScreen && isChartFullscreen
 
-    BackHandler(enabled = effectiveFullscreen) {
-        isChartFullscreen = false
-    }
-    BackHandler(enabled = isChartScreen && !effectiveFullscreen) {
-        // Keep user on Chart screen when swiping edges; switch tabs via bottom navigation
-    }
+    // Chart back/edge-swipe interception is handled inside ChartsScreen (innermost inside NavHost)
+    // so NavController never pops Routes.CHARTS back to Watchlist on edge swipe.
 
     LaunchedEffect(effectiveFullscreen) {
         val activity = context.findActivity() ?: return@LaunchedEffect

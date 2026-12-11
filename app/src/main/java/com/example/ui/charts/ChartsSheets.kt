@@ -159,7 +159,7 @@ fun IndicatorsSheet(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                placeholder = { Text("Search SMA, Ichimoku, Supertrend, MFI...", color = YcMuted, fontSize = 13.sp) },
+                placeholder = { Text("Search Volume, RSI, CCI, SMA, Ichimoku...", color = YcMuted, fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = YcMuted, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -225,17 +225,30 @@ fun IndicatorsSheet(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(cfg.displayLabel(), color = YcInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(if (cfg.type.overlay) "Price overlay" else "Oscillator pane", color = YcMuted, fontSize = 11.sp)
+                                Text(
+                                    text = (if (cfg.type.overlay) "Price overlay" else "Oscillator pane") + " · Tap for Source, Levels & Crossovers",
+                                    color = YcMuted,
+                                    fontSize = 10.5.sp
+                                )
                             }
-                            IconButton(
-                                onClick = { editingIndicator = cfg },
-                                modifier = Modifier.testTag("indicator_settings_${cfg.id}")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(YcAccent.copy(alpha = 0.14f))
+                                    .border(0.8.dp, YcAccent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                    .clickable { editingIndicator = cfg }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    .testTag("indicator_settings_${cfg.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Settings,
-                                    contentDescription = "Indicator settings",
-                                    tint = YcAccent
+                                    contentDescription = "Customize ${cfg.displayLabel()}",
+                                    tint = YcAccent,
+                                    modifier = Modifier.size(14.dp)
                                 )
+                                Text("Setup", color = YcAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             IconButton(
                                 onClick = { onToggleVisibility(cfg.id) },
@@ -267,13 +280,14 @@ fun IndicatorsSheet(
                     )
                 }
                 items(filteredTypes, key = { it.id }) { type ->
+                    val existing = activeIndicators.firstOrNull { it.type == type }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(YcCard)
-                            .border(1.dp, YcLine, RoundedCornerShape(12.dp))
+                            .border(1.dp, if (existing != null) YcAccent.copy(alpha = 0.4f) else YcLine, RoundedCornerShape(12.dp))
                             .clickable { onAddIndicator(type) }
                             .padding(12.dp)
                             .testTag("add_indicator_${type.id}")
@@ -300,6 +314,14 @@ fun IndicatorsSheet(
                                 )
                             }
                             Text("${type.category.label} · ${type.description}", color = YcMuted, fontSize = 11.sp)
+                        }
+                        if (existing != null) {
+                            IconButton(
+                                onClick = { editingIndicator = existing },
+                                modifier = Modifier.size(34.dp).testTag("catalog_settings_${type.id}")
+                            ) {
+                                Icon(Icons.Default.Settings, contentDescription = "Customize ${type.shortName}", tint = YcAccent, modifier = Modifier.size(18.dp))
+                            }
                         }
                         Icon(Icons.Default.Add, contentDescription = "Add ${type.shortName}", tint = YcAccent)
                     }
@@ -331,6 +353,7 @@ fun IndicatorSettingsDialog(
     config: IndicatorConfig,
     onSave: (IndicatorConfig) -> Unit,
     onRemove: () -> Unit,
+    onOpenPaneSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val type = config.type
@@ -338,7 +361,7 @@ fun IndicatorSettingsDialog(
     val showPeriod2 = type.defaultPeriod2 > 0
     val showPeriod3 = type.defaultPeriod3 > 0
     val showPeriod4 = type.defaultPeriod4 > 0
-    val showSecondaryToggle = type == IndicatorType.DONCHIAN || type == IndicatorType.VWAP
+    val showSecondaryToggle = type == IndicatorType.DONCHIAN || type == IndicatorType.VWAP || type == IndicatorType.VOLUME
     val showMult2 = type == IndicatorType.PSAR
     val showPivotMethod = type == IndicatorType.PIVOTS
     val showBasisMa = type.supportsBasisMaType
@@ -390,6 +413,7 @@ fun IndicatorSettingsDialog(
         IndicatorType.STOCH, IndicatorType.STOCH_RSI -> "%K Length"
         IndicatorType.UO -> "Short Period"
         IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Fast Length"
+        IndicatorType.VOLUME -> "Volume MA Length"
         else -> "Length / Period"
     }
     val p2Label = when (type) {
@@ -421,23 +445,26 @@ fun IndicatorSettingsDialog(
 
     val hasMidLevel = type in setOf(
         IndicatorType.RSI, IndicatorType.CCI, IndicatorType.WILLR,
-        IndicatorType.UO, IndicatorType.ZSCORE, IndicatorType.MFI
+        IndicatorType.UO, IndicatorType.ZSCORE, IndicatorType.MFI,
+        IndicatorType.STOCH, IndicatorType.STOCH_RSI, IndicatorType.AROON
     )
     val levelStep = if (type == IndicatorType.ZSCORE) 0.5 else 5.0
     val levelDecimals = if (type == IndicatorType.ZSCORE) 1 else 0
 
-    val hasSecondaryColor = selectedCrossover == CrossoverMode.MA || type in setOf(
-        IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
-        IndicatorType.SUPERTREND, IndicatorType.ICHIMOKU, IndicatorType.PIVOTS,
-        IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.DONCHIAN,
-        IndicatorType.ENVELOPE, IndicatorType.MACD, IndicatorType.STOCH,
-        IndicatorType.STOCH_RSI, IndicatorType.ADX, IndicatorType.AROON
-    )
+    val hasSecondaryColor = selectedCrossover == CrossoverMode.MA ||
+        (CrossoverMode.MA in supportedCrossovers) ||
+        type in setOf(
+            IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
+            IndicatorType.SUPERTREND, IndicatorType.ICHIMOKU, IndicatorType.PIVOTS,
+            IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.DONCHIAN,
+            IndicatorType.ENVELOPE, IndicatorType.MACD, IndicatorType.STOCH,
+            IndicatorType.STOCH_RSI, IndicatorType.ADX, IndicatorType.AROON, IndicatorType.VOLUME
+        )
     val hasTertiaryColor = type in setOf(
         IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
         IndicatorType.ICHIMOKU, IndicatorType.PIVOTS, IndicatorType.BB,
         IndicatorType.KELTNER, IndicatorType.DONCHIAN, IndicatorType.ENVELOPE,
-        IndicatorType.VWAP, IndicatorType.MACD, IndicatorType.ADX
+        IndicatorType.VWAP, IndicatorType.MACD, IndicatorType.ADX, IndicatorType.VOLUME
     )
 
     AlertDialog(
@@ -479,7 +506,7 @@ fun IndicatorSettingsDialog(
                         mult2Text = String.format(Locale.US, "%.2f", type.defaultMult2())
                         selectedSource = type.defaultSource()
                         selectedMaType = type.defaultMaType()
-                        selectedCrossover = CrossoverMode.OFF
+                        selectedCrossover = type.defaultCrossoverMode()
                         crossPeriodText = type.defaultCrossoverPeriod().toString()
                         crossMaType = type.defaultCrossoverMaType()
                         upperText = formatLevelNum(type.defaultUpperLevel(), type)
@@ -575,7 +602,11 @@ fun IndicatorSettingsDialog(
                 }
                 if (showSecondaryToggle) {
                     SettingToggleRow(
-                        label = if (type == IndicatorType.DONCHIAN) "Show midline basis" else "Show ±StdDev bands",
+                        label = when (type) {
+                            IndicatorType.DONCHIAN -> "Show midline basis"
+                            IndicatorType.VOLUME -> "Show Volume MA line"
+                            else -> "Show ±StdDev bands"
+                        },
                         checked = showSecondary,
                         onChange = { showSecondary = it }
                     )
@@ -619,6 +650,51 @@ fun IndicatorSettingsDialog(
                         decimals = 2,
                         testTag = "indicator_param_mult2"
                     )
+                }
+
+                if (supportedCrossovers.isNotEmpty()) {
+                    HorizontalDivider(color = YcLine)
+                    Text("CROSSOVER LINE & MA (SMA / EMA / WMA)", color = YcAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        supportedCrossovers.forEach { mode ->
+                            val label = crossoverOptionLabel(type, mode)
+                            FilterChipPill(label, selectedCrossover == mode) {
+                                selectedCrossover = mode
+                            }
+                        }
+                    }
+
+                    if (CrossoverMode.MA in supportedCrossovers) {
+                        Text("CROSSOVER MA TYPE (SMA / EMA / WMA / SMMA / HMA)", color = YcMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            IndicatorMaType.entries.forEach { m ->
+                                val isActiveMa = crossMaType == m && selectedCrossover == CrossoverMode.MA
+                                FilterChipPill(m.label, isActiveMa) {
+                                    crossMaType = m
+                                    selectedCrossover = CrossoverMode.MA
+                                }
+                            }
+                        }
+                        IntParameterRow(
+                            label = "Crossover MA Length",
+                            valueText = crossPeriodText,
+                            onValueChange = {
+                                crossPeriodText = it
+                                if (selectedCrossover == CrossoverMode.OFF) {
+                                    selectedCrossover = CrossoverMode.MA
+                                }
+                            },
+                            min = 1,
+                            max = 500,
+                            testTag = "indicator_param_cross_period"
+                        )
+                    }
                 }
 
                 if (type.supportsSource) {
@@ -689,44 +765,6 @@ fun IndicatorSettingsDialog(
                     }
                 }
 
-                if (supportedCrossovers.isNotEmpty()) {
-                    HorizontalDivider(color = YcLine)
-                    Text("MA & CROSSOVERS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        supportedCrossovers.forEach { mode ->
-                            val label = crossoverOptionLabel(type, mode)
-                            FilterChipPill(label, selectedCrossover == mode) {
-                                selectedCrossover = mode
-                            }
-                        }
-                    }
-
-                    if (selectedCrossover == CrossoverMode.MA) {
-                        Text("CROSSOVER MA TYPE", color = YcMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            IndicatorMaType.entries.forEach { m ->
-                                FilterChipPill(m.label, crossMaType == m) {
-                                    crossMaType = m
-                                }
-                            }
-                        }
-                        IntParameterRow(
-                            label = "Crossover MA Length",
-                            valueText = crossPeriodText,
-                            onValueChange = { crossPeriodText = it },
-                            min = 1,
-                            max = 500,
-                            testTag = "indicator_param_cross_period"
-                        )
-                    }
-                }
-
                 HorizontalDivider(color = YcLine)
                 Text("COLORS & STYLE", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 CandleSwatchRow(
@@ -735,6 +773,7 @@ fun IndicatorSettingsDialog(
                         IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Fast Line"
                         IndicatorType.SUPERTREND -> "Bullish Stop"
                         IndicatorType.PIVOTS -> "Pivot (P)"
+                        IndicatorType.VOLUME -> "Up Volume Bar"
                         else -> "Primary Line"
                     },
                     selectedHex = lineColorHex,
@@ -744,7 +783,12 @@ fun IndicatorSettingsDialog(
                 if (hasSecondaryColor) {
                     CandleSwatchRow(
                         label = when {
-                            selectedCrossover == CrossoverMode.MA -> "Crossover MA Line"
+                            type == IndicatorType.VOLUME -> "Volume MA / Crossover"
+                            selectedCrossover == CrossoverMode.MA || (CrossoverMode.MA in supportedCrossovers && type !in setOf(
+                                IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.DONCHIAN, IndicatorType.ENVELOPE,
+                                IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
+                                IndicatorType.SUPERTREND, IndicatorType.MACD, IndicatorType.STOCH, IndicatorType.STOCH_RSI, IndicatorType.PIVOTS
+                            )) -> "Crossover MA Line"
                             type in setOf(IndicatorType.BB, IndicatorType.KELTNER, IndicatorType.ENVELOPE) -> "Basis Line"
                             type == IndicatorType.DONCHIAN -> "Midline"
                             type in setOf(IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA) -> "Medium Line"
@@ -752,7 +796,7 @@ fun IndicatorSettingsDialog(
                             type == IndicatorType.MACD -> "Signal Line"
                             type in setOf(IndicatorType.STOCH, IndicatorType.STOCH_RSI) -> "%D Line"
                             type == IndicatorType.PIVOTS -> "Resistance (R1)"
-                            else -> "Secondary Line"
+                            else -> "Secondary / Crossover Line"
                         },
                         selectedHex = secondaryColorHex,
                         testTagPrefix = "ind_secondary_color",
@@ -767,6 +811,7 @@ fun IndicatorSettingsDialog(
                             IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA -> "Slow Line"
                             IndicatorType.MACD -> "Histogram"
                             IndicatorType.PIVOTS -> "Support (S1)"
+                            IndicatorType.VOLUME -> "Down Volume Bar"
                             else -> "Third Line"
                         },
                         selectedHex = tertiaryColorHex,
@@ -776,6 +821,19 @@ fun IndicatorSettingsDialog(
                 }
 
                 HorizontalDivider(color = YcLine)
+
+                if (!type.overlay && onOpenPaneSettings != null) {
+                    OutlinedButton(
+                        onClick = onOpenPaneSettings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("indicator_open_pane_settings")
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, tint = YcAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pane Height, Scale & Appearance", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
 
                 SettingToggleRow("Visible on chart", visible) { visible = it }
             }
@@ -868,6 +926,7 @@ private fun crossoverOptionLabel(type: IndicatorType, mode: CrossoverMode): Stri
         IndicatorType.ADX -> "+DI × -DI"
         IndicatorType.AROON -> "Up × Down"
         IndicatorType.SUPERTREND, IndicatorType.PSAR -> "Trend Flip"
+        IndicatorType.VOLUME -> "Vol × Vol MA"
         else -> "Midline Cross"
     }
     CrossoverMode.LEVELS -> when (type) {
@@ -1127,13 +1186,28 @@ private val CANDLE_SWATCH_PALETTE = listOf(
     0xFF1E293BL  // Charcoal
 )
 
+private val GRID_SWATCH_PALETTE = listOf(
+    0L,            // Auto contrast
+    0xFF343B4EL,   // Pro Slate
+    0xFF475569L,   // Steel
+    0xFF2962FFL,   // Blue Accent
+    0xFF26C6DAL,   // Cyan
+    0xFFF5A524L,   // Amber
+    0xFFCBD5E1L    // Light Gray
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChartSettingsSheet(
     settings: ChartSettings,
     chartType: ChartType,
+    activeIndicators: List<IndicatorConfig> = emptyList(),
     onUpdateSettings: (ChartSettings) -> Unit,
     onSelectChartType: (ChartType) -> Unit,
+    onEditIndicator: (IndicatorConfig) -> Unit = {},
+    onOpenIndicators: () -> Unit = {},
+    onOpenDrawingPreferences: () -> Unit = {},
+    onOpenPanePreferences: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1277,7 +1351,148 @@ fun ChartSettingsSheet(
                 )
             }
 
-            Text("CROSSHAIR MODE", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("GRID LINES & CUSTOMIZATION", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(YcCard)
+                    .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SettingToggleRow("Show grid lines", settings.showGrid) {
+                    onUpdateSettings(settings.copy(showGrid = it))
+                }
+                if (settings.showGrid) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilterChipPill("Horizontal", settings.gridShowHorizontal) {
+                            onUpdateSettings(settings.copy(gridShowHorizontal = !settings.gridShowHorizontal))
+                        }
+                        FilterChipPill("Vertical", settings.gridShowVertical) {
+                            onUpdateSettings(settings.copy(gridShowVertical = !settings.gridShowVertical))
+                        }
+                        FilterChipPill("Solid", !settings.gridDashed) {
+                            onUpdateSettings(settings.copy(gridDashed = false))
+                        }
+                        FilterChipPill("Dashed", settings.gridDashed) {
+                            onUpdateSettings(settings.copy(gridDashed = true))
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Grid Visibility", color = YcInk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text("${(settings.gridAlpha * 100).roundToInt()}%", color = YcAccent, fontFamily = JetBrainsMono, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Slider(
+                        value = settings.gridAlpha.coerceIn(0.2f, 1f),
+                        onValueChange = { onUpdateSettings(settings.copy(gridAlpha = it)) },
+                        valueRange = 0.2f..1.0f,
+                        colors = SliderDefaults.colors(thumbColor = YcAccent, activeTrackColor = YcAccent)
+                    )
+
+                    Text("Grid Colour", color = YcInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        GRID_SWATCH_PALETTE.forEach { hex ->
+                            val selected = settings.gridColorHex == hex
+                            val previewColor = if (hex == 0L) Color(0xFF343B4E) else Color(hex)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(previewColor)
+                                    .border(if (selected) 2.dp else 1.dp, if (selected) YcAccent else YcLine, CircleShape)
+                                    .clickable { onUpdateSettings(settings.copy(gridColorHex = hex)) }
+                                    .testTag("grid_color_${hex.toString(16)}")
+                            ) {
+                                if (hex == 0L) {
+                                    Text("A", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                } else if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected grid color",
+                                        tint = if (previewColor.luminance() > 0.5f) Color.Black else Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text("INDICATORS & CROSSOVERS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(YcCard)
+                    .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (activeIndicators.isEmpty()) {
+                    Text("No active indicators yet.", color = YcMuted, fontSize = 12.sp)
+                } else {
+                    activeIndicators.forEach { ind ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(YcSurface)
+                                .border(0.8.dp, YcLine, RoundedCornerShape(10.dp))
+                                .clickable { onEditIndicator(ind) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(ind.lineColorHex)))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(ind.displayLabel(), color = YcInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Source, Levels & SMA/EMA/WMA Crossover", color = YcMuted, fontSize = 10.sp)
+                            }
+                            Icon(Icons.Default.Settings, contentDescription = "Customize ${ind.displayLabel()}", tint = YcAccent, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onOpenIndicators,
+                        modifier = Modifier.weight(1f).testTag("settings_open_indicators")
+                    ) {
+                        Text("Indicators & Crossovers", color = YcAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenDrawingPreferences,
+                        modifier = Modifier.weight(1f).testTag("settings_open_drawing_prefs")
+                    ) {
+                        Text("Drawing Tool Setup", color = YcAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (activeIndicators.any { !it.type.overlay && it.visible } && onOpenPanePreferences != null) {
+                    OutlinedButton(
+                        onClick = onOpenPanePreferences,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_open_pane_prefs")
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, tint = YcAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pane Height, Scale & Appearance", color = YcAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Text("CROSSHAIR & AXES", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 CrosshairMode.entries.forEach { cm ->
                     FilterChipPill(cm.label, settings.crosshairMode == cm) {
@@ -1292,14 +1507,11 @@ fun ChartSettingsSheet(
             SettingToggleRow("Candle close countdown", settings.showCountdown) {
                 onUpdateSettings(settings.copy(showCountdown = it))
             }
-            SettingToggleRow("Grid lines", settings.showGrid) {
-                onUpdateSettings(settings.copy(showGrid = it))
-            }
-            SettingToggleRow("Volume histogram", settings.showVolume) {
-                onUpdateSettings(settings.copy(showVolume = it))
-            }
             SettingToggleRow("Logarithmic price scale", settings.logScale) {
                 onUpdateSettings(settings.copy(logScale = it))
+            }
+            SettingToggleRow("Auto-scale price axis", settings.autoScale) {
+                onUpdateSettings(settings.copy(autoScale = it))
             }
 
             Spacer(Modifier.height(16.dp))

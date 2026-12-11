@@ -119,6 +119,7 @@ enum class IndicatorType(
     ZSCORE("zscore", "Rolling Z-Score", "Z", IndicatorCategory.MOMENTUM, false, "Standard score of price relative to N-bar mean", 30, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L),
 
     // --- Volatility & Volume Sub-panes ---
+    VOLUME("volume", "Volume", "Vol", IndicatorCategory.VOLUME, false, "Trading volume histogram with optional Volume MA & crossover", 20, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFFF23645L),
     ATR("atr", "Average True Range", "ATR", IndicatorCategory.VOLATILITY, false, "Average true range volatility", 14, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF2962FFL),
     BBW("bbw", "Bollinger Bands Width", "BBW", IndicatorCategory.VOLATILITY, false, "Normalized bandwidth measuring volatility squeeze", 20, defaultMult = 2.0, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
     CMF("cmf", "Chaikin Money Flow", "CMF", IndicatorCategory.VOLUME, false, "Volume-weighted accumulation/distribution (-1 to +1)", 20, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L),
@@ -131,13 +132,13 @@ enum class IndicatorType(
             SMA, EMA, WMA, DEMA, TEMA, HMA, SMMA, VWMA,
             TRIPLE_SMA, TRIPLE_EMA, TRIPLE_MA,
             SUPERTREND, BB, KELTNER, ENVELOPE, VWAP,
-            RSI, MACD, STOCH_RSI, CCI, WILLR, ROC, MOM, AO, TRIX, ZSCORE, BBW, MFI, OBV
+            RSI, MACD, STOCH, STOCH_RSI, CCI, WILLR, ROC, MOM, AO, TRIX, UO, ZSCORE, BBW, MFI, OBV
         )
 
     val supportsBasisMaType: Boolean
         get() = this in setOf(
             TRIPLE_MA, BB, KELTNER, ENVELOPE, BBW,
-            RSI, MACD, STOCH, STOCH_RSI, ATR, SUPERTREND
+            RSI, MACD, STOCH, STOCH_RSI, CCI, ATR, SUPERTREND, VOLUME
         )
 
     val maMethodLabel: String
@@ -146,9 +147,11 @@ enum class IndicatorType(
             BB, ENVELOPE, BBW -> "BASIS MA METHOD"
             KELTNER -> "BASIS MA METHOD"
             RSI -> "RSI SMOOTHING METHOD"
+            CCI -> "CCI BASIS MA METHOD"
             MACD -> "SIGNAL & LINE MA METHOD"
             STOCH, STOCH_RSI -> "%D SMOOTHING MA"
             ATR, SUPERTREND -> "ATR SMOOTHING METHOD"
+            VOLUME -> "VOLUME MA METHOD"
             else -> "MA METHOD"
         }
 
@@ -173,14 +176,16 @@ enum class IndicatorType(
             SUPERTREND, ICHIMOKU ->
                 listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.PRICE, CrossoverMode.MA)
             PSAR ->
-                listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.PRICE)
+                listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.PRICE, CrossoverMode.MA)
             PIVOTS ->
-                listOf(CrossoverMode.OFF, CrossoverMode.PRICE)
+                listOf(CrossoverMode.OFF, CrossoverMode.PRICE, CrossoverMode.MA)
             RSI, CCI, WILLR, UO, ZSCORE, MFI ->
                 listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL, CrossoverMode.LEVELS)
             MACD, STOCH, STOCH_RSI, ADX, AROON ->
                 listOf(CrossoverMode.OFF, CrossoverMode.SIGNAL, CrossoverMode.MA, CrossoverMode.LEVELS)
             ROC, MOM, AO, TRIX, CMF, CVD ->
+                listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL)
+            VOLUME ->
                 listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL)
             ATR, BBW, OBV ->
                 listOf(CrossoverMode.OFF, CrossoverMode.MA)
@@ -214,7 +219,7 @@ enum class IndicatorType(
     }
 
     fun defaultMidLevel(): Double = when (this) {
-        RSI, UO -> 50.0
+        RSI, UO, STOCH, STOCH_RSI, AROON -> 50.0
         WILLR -> -50.0
         else -> 0.0
     }
@@ -228,10 +233,16 @@ enum class IndicatorType(
         else -> 0.0
     }
 
+    fun defaultCrossoverMode(): CrossoverMode = when (this) {
+        RSI, CCI -> CrossoverMode.MA
+        else -> CrossoverMode.OFF
+    }
+
     fun defaultCrossoverPeriod(): Int = when (this) {
         EMA -> 200
         SMA, WMA, DEMA, TEMA, HMA, SMMA, VWMA, TRIPLE_SMA, TRIPLE_EMA, TRIPLE_MA,
         BB, KELTNER, ENVELOPE, DONCHIAN, VWAP, SUPERTREND, ICHIMOKU -> 50
+        VOLUME -> 20
         else -> 14
     }
 
@@ -259,7 +270,7 @@ data class IndicatorConfig(
     val mult2: Double = type.defaultMult2(),
     val visible: Boolean = true,
     val source: IndicatorSource = type.defaultSource(),
-    val crossoverMode: CrossoverMode = CrossoverMode.OFF,
+    val crossoverMode: CrossoverMode = type.defaultCrossoverMode(),
     val crossoverPeriod: Int = type.defaultCrossoverPeriod(),
     val crossoverMaType: IndicatorMaType = type.defaultCrossoverMaType(),
     val maType: IndicatorMaType = type.defaultMaType(),
@@ -270,11 +281,22 @@ data class IndicatorConfig(
     val pivotMethod: PivotMethod = PivotMethod.STANDARD,
     val lineColorHex: Long = type.primaryColorHex,
     val secondaryColorHex: Long = type.secondaryColorHex,
-    val tertiaryColorHex: Long = type.tertiaryColorHex
+    val tertiaryColorHex: Long = type.tertiaryColorHex,
+    val paneHeightRatio: Float = 0.22f,
+    val paneBgColorHex: Long = 0L,
+    val paneBgAlpha: Float = 0.34f,
+    val paneDividerColorHex: Long = 0L,
+    val paneDividerWidthDp: Float = 1.6f,
+    val paneShowGrid: Boolean = true,
+    val paneShowLevels: Boolean = true,
+    val paneAutoScale: Boolean = true,
+    val paneMinValue: Double? = null,
+    val paneMaxValue: Double? = null
 ) {
     fun displayLabel(): String {
         val base = when (type) {
             IndicatorType.VWAP, IndicatorType.OBV, IndicatorType.CVD -> type.shortName
+            IndicatorType.VOLUME -> if (showSecondary) "${type.shortName} $period" else type.shortName
             IndicatorType.PIVOTS -> "${type.shortName} ${pivotMethod.label.take(3)}"
             IndicatorType.BB, IndicatorType.BBW, IndicatorType.SUPERTREND, IndicatorType.ENVELOPE ->
                 "${type.shortName} $period ${"%.1f".format(mult)}"
@@ -311,7 +333,8 @@ data class IndicatorLine(
     val isArea: Boolean = false,
     val isDots: Boolean = false,
     val isDashed: Boolean = false,
-    val markerType: IndicatorMarkerType = IndicatorMarkerType.NONE
+    val markerType: IndicatorMarkerType = IndicatorMarkerType.NONE,
+    val barColorHexes: List<Long>? = null
 )
 
 data class ComputedIndicator(
@@ -418,13 +441,28 @@ data class ChartPoint(
     val timeMs: Long? = null
 )
 
+enum class DrawingLineStyle(val id: String, val label: String) {
+    SOLID("solid", "Solid"),
+    DASHED("dashed", "Dashed"),
+    DOTTED("dotted", "Dotted");
+
+    companion object {
+        fun fromId(id: String): DrawingLineStyle = entries.find { it.id == id } ?: SOLID
+    }
+}
+
 data class ChartDrawing(
     val id: String,
     val instrumentKey: String,
     val tool: DrawingTool,
     val points: List<ChartPoint>,
     val colorHex: Long = 0xFF2962FFL,
-    val strokeWidth: Float = 2f
+    val strokeWidth: Float = 2f,
+    val lineStyle: DrawingLineStyle = DrawingLineStyle.SOLID,
+    val fillAlpha: Float = 0.14f,
+    val showLabels: Boolean = true,
+    val customText: String = "",
+    val locked: Boolean = false
 )
 
 enum class AlertCondition(val id: String, val label: String, val glyph: String) {
@@ -489,7 +527,12 @@ enum class AppThemeMode(val id: String, val label: String) {
 data class ChartSettings(
     val crosshairMode: CrosshairMode = CrosshairMode.FULL,
     val showGrid: Boolean = true,
-    val showVolume: Boolean = true,
+    val gridShowHorizontal: Boolean = true,
+    val gridShowVertical: Boolean = true,
+    val gridDashed: Boolean = false,
+    val gridAlpha: Float = 0.85f,
+    val gridColorHex: Long = 0L,
+    val showVolume: Boolean = false,
     val logScale: Boolean = false,
     val autoScale: Boolean = true,
     val layoutPreset: LayoutPreset = LayoutPreset.SINGLE,

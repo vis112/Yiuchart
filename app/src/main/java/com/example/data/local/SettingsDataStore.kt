@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
@@ -65,7 +66,12 @@ class SettingsDataStore(private val context: Context) {
         val CHART_TYPE = stringPreferencesKey("chart_type")
         val CROSSHAIR_MODE = stringPreferencesKey("crosshair_mode")
         val SHOW_GRID = booleanPreferencesKey("show_grid")
-        val SHOW_VOLUME = booleanPreferencesKey("show_volume")
+        val GRID_HORIZONTAL = booleanPreferencesKey("grid_horizontal")
+        val GRID_VERTICAL = booleanPreferencesKey("grid_vertical")
+        val GRID_DASHED = booleanPreferencesKey("grid_dashed")
+        val GRID_ALPHA = floatPreferencesKey("grid_alpha")
+        val GRID_COLOR_HEX = stringPreferencesKey("grid_color_hex")
+        val SHOW_VOLUME = booleanPreferencesKey("show_volume_bg")
         val LOG_SCALE = booleanPreferencesKey("log_scale")
         val AUTO_SCALE = booleanPreferencesKey("auto_scale")
         val LAYOUT_PRESET = stringPreferencesKey("layout_preset")
@@ -117,7 +123,12 @@ class SettingsDataStore(private val context: Context) {
             settings = ChartSettings(
                 crosshairMode = CrosshairMode.fromId(prefs[Keys.CROSSHAIR_MODE] ?: CrosshairMode.FULL.id),
                 showGrid = prefs[Keys.SHOW_GRID] ?: true,
-                showVolume = prefs[Keys.SHOW_VOLUME] ?: true,
+                gridShowHorizontal = prefs[Keys.GRID_HORIZONTAL] ?: true,
+                gridShowVertical = prefs[Keys.GRID_VERTICAL] ?: true,
+                gridDashed = prefs[Keys.GRID_DASHED] ?: false,
+                gridAlpha = prefs[Keys.GRID_ALPHA] ?: 0.85f,
+                gridColorHex = prefs[Keys.GRID_COLOR_HEX]?.toLongOrNull() ?: 0L,
+                showVolume = prefs[Keys.SHOW_VOLUME] ?: false,
                 logScale = prefs[Keys.LOG_SCALE] ?: false,
                 autoScale = prefs[Keys.AUTO_SCALE] ?: true,
                 layoutPreset = LayoutPreset.fromId(prefs[Keys.LAYOUT_PRESET] ?: LayoutPreset.SINGLE.id),
@@ -204,6 +215,11 @@ class SettingsDataStore(private val context: Context) {
         context.dataStore.edit {
             it[Keys.CROSSHAIR_MODE] = settings.crosshairMode.id
             it[Keys.SHOW_GRID] = settings.showGrid
+            it[Keys.GRID_HORIZONTAL] = settings.gridShowHorizontal
+            it[Keys.GRID_VERTICAL] = settings.gridShowVertical
+            it[Keys.GRID_DASHED] = settings.gridDashed
+            it[Keys.GRID_ALPHA] = settings.gridAlpha
+            it[Keys.GRID_COLOR_HEX] = settings.gridColorHex.toString()
             it[Keys.SHOW_VOLUME] = settings.showVolume
             it[Keys.LOG_SCALE] = settings.logScale
             it[Keys.AUTO_SCALE] = settings.autoScale
@@ -254,6 +270,16 @@ class SettingsDataStore(private val context: Context) {
                     put("lineColorHex", ind.lineColorHex)
                     put("secondaryColorHex", ind.secondaryColorHex)
                     put("tertiaryColorHex", ind.tertiaryColorHex)
+                    put("paneHeightRatio", ind.paneHeightRatio.toDouble())
+                    put("paneBgColorHex", ind.paneBgColorHex)
+                    put("paneBgAlpha", ind.paneBgAlpha.toDouble())
+                    put("paneDividerColorHex", ind.paneDividerColorHex)
+                    put("paneDividerWidthDp", ind.paneDividerWidthDp.toDouble())
+                    put("paneShowGrid", ind.paneShowGrid)
+                    put("paneShowLevels", ind.paneShowLevels)
+                    put("paneAutoScale", ind.paneAutoScale)
+                    ind.paneMinValue?.let { put("paneMinValue", it) }
+                    ind.paneMaxValue?.let { put("paneMaxValue", it) }
                 }
             )
         }
@@ -299,7 +325,7 @@ class SettingsDataStore(private val context: Context) {
                             mult2 = o.optDouble("mult2", type.defaultMult2()),
                             visible = o.optBoolean("visible", true),
                             source = if (o.has("source")) IndicatorSource.fromId(o.optString("source")) else type.defaultSource(),
-                            crossoverMode = CrossoverMode.fromId(o.optString("crossoverMode", CrossoverMode.OFF.id)),
+                            crossoverMode = CrossoverMode.fromId(o.optString("crossoverMode", type.defaultCrossoverMode().id)),
                             crossoverPeriod = o.optInt("crossoverPeriod", type.defaultCrossoverPeriod()),
                             crossoverMaType = if (o.has("crossoverMaType")) IndicatorMaType.fromId(o.optString("crossoverMaType")) else type.defaultCrossoverMaType(),
                             maType = if (o.has("maType")) IndicatorMaType.fromId(o.optString("maType")) else type.defaultMaType(),
@@ -310,7 +336,17 @@ class SettingsDataStore(private val context: Context) {
                             pivotMethod = PivotMethod.fromId(o.optString("pivotMethod", PivotMethod.STANDARD.id)),
                             lineColorHex = if (o.has("lineColorHex")) o.optLong("lineColorHex") else type.primaryColorHex,
                             secondaryColorHex = if (o.has("secondaryColorHex")) o.optLong("secondaryColorHex") else type.secondaryColorHex,
-                            tertiaryColorHex = if (o.has("tertiaryColorHex")) o.optLong("tertiaryColorHex") else type.tertiaryColorHex
+                            tertiaryColorHex = if (o.has("tertiaryColorHex")) o.optLong("tertiaryColorHex") else type.tertiaryColorHex,
+                            paneHeightRatio = o.optDouble("paneHeightRatio", 0.22).toFloat().coerceIn(0.08f, 0.72f),
+                            paneBgColorHex = o.optLong("paneBgColorHex", 0L),
+                            paneBgAlpha = o.optDouble("paneBgAlpha", 0.34).toFloat().coerceIn(0f, 0.9f),
+                            paneDividerColorHex = o.optLong("paneDividerColorHex", 0L),
+                            paneDividerWidthDp = o.optDouble("paneDividerWidthDp", 1.6).toFloat().coerceIn(0.5f, 4f),
+                            paneShowGrid = o.optBoolean("paneShowGrid", true),
+                            paneShowLevels = o.optBoolean("paneShowLevels", true),
+                            paneAutoScale = o.optBoolean("paneAutoScale", true),
+                            paneMinValue = if (o.has("paneMinValue") && !o.isNull("paneMinValue")) o.optDouble("paneMinValue") else null,
+                            paneMaxValue = if (o.has("paneMaxValue") && !o.isNull("paneMaxValue")) o.optDouble("paneMaxValue") else null
                         )
                     )
                 }

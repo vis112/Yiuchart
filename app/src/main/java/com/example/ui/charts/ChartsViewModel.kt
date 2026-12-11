@@ -616,10 +616,48 @@ class ChartsViewModel(
             crossoverPeriod = updated.crossoverPeriod.coerceIn(1, 500),
             upperLevel = updated.upperLevel.coerceIn(-1000.0, 1000.0),
             midLevel = updated.midLevel.coerceIn(-1000.0, 1000.0),
-            lowerLevel = updated.lowerLevel.coerceIn(-1000.0, 1000.0)
+            lowerLevel = updated.lowerLevel.coerceIn(-1000.0, 1000.0),
+            paneHeightRatio = updated.paneHeightRatio.coerceIn(0.08f, 0.72f),
+            paneBgAlpha = updated.paneBgAlpha.coerceIn(0f, 0.9f),
+            paneDividerWidthDp = updated.paneDividerWidthDp.coerceIn(0.5f, 4f)
         )
         val next = uiState.value.indicators.map {
             if (it.id == clamped.id) clamped else it
+        }
+        viewModelScope.launch { settingsStore.setIndicators(next) }
+    }
+
+    fun moveIndicatorPane(id: String, direction: Int) {
+        val list = uiState.value.indicators.toMutableList()
+        val oscIndices = list.indices.filter { !list[it].type.overlay && list[it].visible }
+        val posInOsc = oscIndices.indexOfFirst { list[it].id == id }
+        if (posInOsc < 0) return
+        val targetPosInOsc = (posInOsc + direction).coerceIn(0, oscIndices.lastIndex)
+        if (targetPosInOsc == posInOsc) return
+        val idxA = oscIndices[posInOsc]
+        val idxB = oscIndices[targetPosInOsc]
+        val tmp = list[idxA]
+        list[idxA] = list[idxB]
+        list[idxB] = tmp
+        viewModelScope.launch { settingsStore.setIndicators(list) }
+    }
+
+    fun resetIndicatorPane(id: String) {
+        val next = uiState.value.indicators.map {
+            if (it.id == id) {
+                it.copy(
+                    paneHeightRatio = 0.22f,
+                    paneBgColorHex = 0L,
+                    paneBgAlpha = 0.34f,
+                    paneDividerColorHex = 0L,
+                    paneDividerWidthDp = 1.6f,
+                    paneShowGrid = true,
+                    paneShowLevels = true,
+                    paneAutoScale = true,
+                    paneMinValue = null,
+                    paneMaxValue = null
+                )
+            } else it
         }
         viewModelScope.launch { settingsStore.setIndicators(next) }
     }
@@ -667,12 +705,10 @@ class ChartsViewModel(
     }
 
     fun updateDrawing(drawing: ChartDrawing) {
-        if (uiState.value.settings.drawingsLocked) return
         viewModelScope.launch { alertsDrawingsRepo.saveDrawing(drawing) }
     }
 
     fun deleteDrawing(id: String) {
-        if (uiState.value.settings.drawingsLocked) return
         viewModelScope.launch { alertsDrawingsRepo.deleteDrawing(id) }
     }
 

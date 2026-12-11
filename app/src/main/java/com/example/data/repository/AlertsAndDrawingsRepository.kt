@@ -218,8 +218,24 @@ class AlertsAndDrawingsRepository(
     )
 
     private fun ChartDrawingEntity.toDomain(): ChartDrawing {
+        var lineStyle = com.example.model.DrawingLineStyle.SOLID
+        var fillAlpha = 0.14f
+        var showLabels = true
+        var customText = ""
+        var locked = false
         val pts = try {
-            val arr = JSONArray(pointsJson)
+            val trimmed = pointsJson.trim()
+            val arr = if (trimmed.startsWith("{")) {
+                val root = JSONObject(trimmed)
+                lineStyle = com.example.model.DrawingLineStyle.fromId(root.optString("style", "solid"))
+                fillAlpha = root.optDouble("fillAlpha", 0.14).toFloat().coerceIn(0f, 0.7f)
+                showLabels = root.optBoolean("showLabels", true)
+                customText = root.optString("customText", "")
+                locked = root.optBoolean("locked", false)
+                root.optJSONArray("pts") ?: JSONArray()
+            } else {
+                JSONArray(trimmed)
+            }
             buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
@@ -236,7 +252,12 @@ class AlertsAndDrawingsRepository(
             tool = DrawingTool.fromId(toolId),
             points = pts,
             colorHex = colorHex,
-            strokeWidth = strokeWidth
+            strokeWidth = strokeWidth,
+            lineStyle = lineStyle,
+            fillAlpha = fillAlpha,
+            showLabels = showLabels,
+            customText = customText,
+            locked = locked
         )
     }
 
@@ -251,11 +272,19 @@ class AlertsAndDrawingsRepository(
                 }
             })
         }
+        val root = JSONObject().apply {
+            put("pts", arr)
+            put("style", lineStyle.id)
+            put("fillAlpha", fillAlpha.toDouble())
+            put("showLabels", showLabels)
+            put("customText", customText)
+            put("locked", locked)
+        }
         return ChartDrawingEntity(
             id = id,
             instrumentKey = instrumentKey,
             toolId = tool.id,
-            pointsJson = arr.toString(),
+            pointsJson = root.toString(),
             colorHex = colorHex,
             strokeWidth = strokeWidth
         )

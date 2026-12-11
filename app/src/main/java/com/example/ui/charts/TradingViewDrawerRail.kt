@@ -9,9 +9,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,15 +38,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,11 +59,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.example.model.DrawingCategory
 import com.example.model.DrawingTool
 import com.example.ui.theme.YcAccent
@@ -358,6 +370,7 @@ fun TradingViewToolsDrawer(
     onToggleLock: () -> Unit,
     onToggleHide: () -> Unit,
     onClearAll: () -> Unit,
+    onOpenToolSettings: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -367,46 +380,72 @@ fun TradingViewToolsDrawer(
         mutableStateOf(SimpleToolTab.fromCategory(activeCategory))
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Transparent)
-                .clickable(onClick = onDismiss)
-        )
+    val density = LocalDensity.current
+    var cardWidthPx by remember { mutableFloatStateOf(with(density) { 196.dp.toPx() }) }
+    var cardHeightPx by remember { mutableFloatStateOf(with(density) { 244.dp.toPx() }) }
+    var offsetX by remember { mutableFloatStateOf(-1f) }
+    var offsetY by remember { mutableFloatStateOf(-1f) }
 
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInHorizontally { -it } + fadeIn(),
-            exit = slideOutHorizontally { -it } + fadeOut(),
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val maxW = with(density) { maxWidth.toPx() }
+        val maxH = with(density) { maxHeight.toPx() }
+        val marginPx = with(density) { 6.dp.toPx() }
+        val maxOffX = (maxW - cardWidthPx - marginPx).coerceAtLeast(marginPx)
+        val maxOffY = (maxH - cardHeightPx - marginPx).coerceAtLeast(marginPx)
+
+        LaunchedEffect(maxW, maxH, cardWidthPx, cardHeightPx) {
+            if (offsetX < 0f || offsetY < 0f) {
+                offsetX = marginPx
+                offsetY = (maxH - cardHeightPx - marginPx).coerceIn(marginPx, maxOffY)
+            } else {
+                offsetX = offsetX.coerceIn(marginPx, maxOffX)
+                offsetY = offsetY.coerceIn(marginPx, maxOffY)
+            }
+        }
+
+        Column(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 6.dp, bottom = 6.dp)
+                .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
+                .width(196.dp)
+                .heightIn(max = 252.dp)
+                .onSizeChanged { sz ->
+                    cardWidthPx = sz.width.toFloat()
+                    cardHeightPx = sz.height.toFloat()
+                }
+                .clip(RoundedCornerShape(12.dp))
+                .background(YcSurface.copy(alpha = 0.97f))
+                .border(1.dp, YcLine, RoundedCornerShape(12.dp))
+                .testTag("tools_drawer_popup")
         ) {
-            Column(
+            // 1. Draggable Header + Inline Quick Actions + Tool Settings
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
-                    .width(188.dp)
-                    .heightIn(max = 248.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(YcSurface.copy(alpha = 0.97f))
-                    .border(1.dp, YcLine, RoundedCornerShape(12.dp))
-                    .clickable(enabled = false) {}
+                    .fillMaxWidth()
+                    .pointerInput(maxOffX, maxOffY) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            offsetX = (offsetX + dragAmount.x).coerceIn(marginPx, maxOffX)
+                            offsetY = (offsetY + dragAmount.y).coerceIn(marginPx, maxOffY)
+                        }
+                    }
+                    .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
+                    .testTag("tools_drawer_drag_handle")
             ) {
-                // 1. Compact Header + Inline Quick Actions
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 2.dp)
-                ) {
-                    Text(
-                        text = "Tools",
-                        color = YcInk,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                    Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.DragIndicator,
+                    contentDescription = "Drag tools drawer",
+                    tint = YcMuted,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Tools",
+                    color = YcInk,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp
+                )
+                Spacer(Modifier.width(2.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -496,6 +535,20 @@ fun TradingViewToolsDrawer(
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
+                        }
+                        MiniActionIcon(
+                            active = false,
+                            activeColor = YcAccent,
+                            defaultTint = YcAccent,
+                            onClick = onOpenToolSettings,
+                            testTag = "drawer_tool_settings"
+                        ) { tint ->
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Tool settings",
+                                tint = tint,
+                                modifier = Modifier.size(13.dp)
+                            )
                         }
                     }
                     Box(
@@ -649,7 +702,6 @@ fun TradingViewToolsDrawer(
             }
         }
     }
-}
 
 @Composable
 private fun MiniActionIcon(

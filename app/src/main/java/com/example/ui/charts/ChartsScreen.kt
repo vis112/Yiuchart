@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -123,9 +124,8 @@ fun ChartsScreen(
     var showIndicators by remember { mutableStateOf(false) }
     var toolsDrawerOpen by remember { mutableStateOf(false) }
     var toolsDrawerCategory by remember { mutableStateOf<DrawingCategory?>(null) }
-    BackHandler(enabled = toolsDrawerOpen) {
-        toolsDrawerOpen = false
-    }
+    var editingDrawingId by remember { mutableStateOf<String?>(null) }
+    var showDrawingPrefsPopup by remember { mutableStateOf(false) }
     var showReplay by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showAlertsPanel by remember(openAlertsTrigger) { mutableStateOf(openAlertsTrigger > 0) }
@@ -133,6 +133,33 @@ fun ChartsScreen(
     var showCreateAlertDialog by remember { mutableStateOf(false) }
     var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
     var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
+    var customizingPaneIndicatorId by remember { mutableStateOf<String?>(null) }
+
+    // Innermost BackHandler inside NavHost's Charts destination so edge-swipe never navigates back to Watchlist
+    BackHandler(enabled = true) {
+        when {
+            editingIndicator != null -> editingIndicator = null
+            customizingPaneIndicatorId != null -> customizingPaneIndicatorId = null
+            editingDrawingId != null -> editingDrawingId = null
+            showDrawingPrefsPopup -> showDrawingPrefsPopup = false
+            toolsDrawerOpen -> toolsDrawerOpen = false
+            showSettings -> showSettings = false
+            showIndicators -> showIndicators = false
+            showTimeframeSheet -> showTimeframeSheet = false
+            showLayoutSheet -> showLayoutSheet = false
+            showReplay -> showReplay = false
+            showAlertsPanel -> showAlertsPanel = false
+            showCreateAlertDialog -> {
+                showCreateAlertDialog = false
+                editingAlert = null
+            }
+            pickerTargetPaneIndex != null -> pickerTargetPaneIndex = null
+            isFullscreen -> onToggleFullscreen()
+            else -> {
+                // Intentionally absorb back / edge-swipe on Chart so user stays on Chart
+            }
+        }
+    }
 
     var chartCaptureBounds by remember { mutableStateOf<Rect?>(null) }
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -309,9 +336,13 @@ fun ChartsScreen(
 
             IconButton(
                 onClick = { showSettings = true },
-                modifier = Modifier.size(29.dp).testTag("chart_settings_top_button")
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(YcCard)
+                    .testTag("chart_settings_top_button")
             ) {
-                Icon(Icons.Default.Settings, contentDescription = "Chart settings", tint = YcMuted, modifier = Modifier.size(17.dp))
+                Icon(Icons.Default.Tune, contentDescription = "Chart settings & customization", tint = YcAccent, modifier = Modifier.size(18.dp))
             }
 
             // Fullscreen / Landscape toggle button
@@ -365,13 +396,13 @@ fun ChartsScreen(
                         BadgeTag("HA", YcAccent)
                     }
                     if (state.settings.magnetMode) {
-                        BadgeTag("MAG", YcAmber)
+                        BadgeTag("MAG", YcAmber, onClick = { viewModel.toggleMagnetMode() })
                     }
                     if (state.settings.stayInDrawingMode) {
-                        BadgeTag("CONT", YcAccent)
+                        BadgeTag("CONT", YcAccent, onClick = { viewModel.toggleStayInDrawingMode() })
                     }
                     if (state.settings.drawingsLocked) {
-                        BadgeTag("LOCK", YcAmber)
+                        BadgeTag("LOCK", YcAmber, onClick = { viewModel.toggleDrawingsLocked() })
                     }
                 }
 
@@ -386,86 +417,165 @@ fun ChartsScreen(
             }
         }
 
-        // 2b. Dedicated Active Indicators Quick-Customize Strip (always visible on portrait & landscape)
-        if (state.indicators.isNotEmpty()) {
+        // 2b. Dedicated Active Indicators & Quick Customize Strip (always visible)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(YcBg)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 3.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .background(YcBg)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(YcCard)
+                    .border(0.8.dp, YcAccent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                    .clickable { showIndicators = true }
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .testTag("quick_add_indicator_chip")
             ) {
-                state.indicators.forEach { ind ->
-                    val indCol = Color(ind.lineColorHex)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Icon(Icons.Default.Functions, contentDescription = "Indicators & crossovers", tint = YcAccent, modifier = Modifier.size(12.dp))
+                Text("fx", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+
+            state.indicators.forEach { ind ->
+                val indCol = Color(ind.lineColorHex)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (ind.visible) YcCard else YcSurface)
+                        .border(
+                            0.8.dp,
+                            indCol.copy(alpha = if (ind.visible) 0.55f else 0.25f),
+                            RoundedCornerShape(6.dp)
+                        )
+                        .clickable { editingIndicator = ind }
+                        .padding(start = 6.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
+                        .testTag("chart_indicator_chip_${ind.id}")
+                ) {
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (ind.visible) YcCard else YcSurface)
-                            .border(
-                                0.8.dp,
-                                indCol.copy(alpha = if (ind.visible) 0.55f else 0.25f),
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable { editingIndicator = ind }
-                            .padding(start = 6.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
-                            .testTag("chart_indicator_chip_${ind.id}")
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(indCol.copy(alpha = if (ind.visible) 1f else 0.4f))
+                    )
+                    Text(
+                        text = ind.displayLabel(),
+                        color = if (ind.visible) YcInk else YcMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Customize ${ind.displayLabel()}",
+                        tint = YcAccent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { viewModel.toggleIndicatorVisibility(ind.id) }
+                            .padding(2.dp)
+                            .testTag("chart_indicator_vis_${ind.id}")
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(indCol.copy(alpha = if (ind.visible) 1f else 0.4f))
-                        )
-                        Text(
-                            text = ind.displayLabel(),
-                            color = if (ind.visible) YcInk else YcMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
                         Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "${ind.displayLabel()} settings",
-                            tint = YcAccent,
-                            modifier = Modifier.size(12.dp)
+                            imageVector = if (ind.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            contentDescription = if (ind.visible) "Hide ${ind.displayLabel()}" else "Show ${ind.displayLabel()}",
+                            tint = YcMuted,
+                            modifier = Modifier.size(11.dp)
                         )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { viewModel.toggleIndicatorVisibility(ind.id) }
-                                .padding(2.dp)
-                                .testTag("chart_indicator_vis_${ind.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (ind.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                contentDescription = if (ind.visible) "Hide ${ind.displayLabel()}" else "Show ${ind.displayLabel()}",
-                                tint = YcMuted,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { viewModel.removeIndicator(ind.id) }
-                                .padding(2.dp)
-                                .testTag("chart_indicator_remove_${ind.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Remove ${ind.displayLabel()}",
-                                tint = YcMuted,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { viewModel.removeIndicator(ind.id) }
+                            .padding(2.dp)
+                            .testTag("chart_indicator_remove_${ind.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Remove ${ind.displayLabel()}",
+                            tint = YcMuted,
+                            modifier = Modifier.size(11.dp)
+                        )
                     }
                 }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(YcCard)
+                    .border(0.8.dp, YcLine, RoundedCornerShape(6.dp))
+                    .clickable { showSettings = true }
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .testTag("quick_chart_settings_chip")
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = "Chart customization & grid settings", tint = YcAccent, modifier = Modifier.size(12.dp))
+                Text("Customize", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            val hasVisibleOscillator = state.indicators.any { !it.type.overlay && it.visible }
+            if (hasVisibleOscillator) {
+                val panePopupActive = customizingPaneIndicatorId != null
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (panePopupActive) YcAccent.copy(alpha = 0.2f) else YcCard)
+                        .border(0.8.dp, if (panePopupActive) YcAccent else YcLine, RoundedCornerShape(6.dp))
+                        .clickable {
+                            if (panePopupActive) {
+                                customizingPaneIndicatorId = null
+                            } else {
+                                val firstOsc = state.indicators.firstOrNull { !it.type.overlay && it.visible }
+                                if (firstOsc != null) {
+                                    customizingPaneIndicatorId = firstOsc.id
+                                    showDrawingPrefsPopup = false
+                                    editingDrawingId = null
+                                }
+                            }
+                        }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                        .testTag("quick_pane_settings_chip")
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = "Indicator pane customization", tint = YcAccent, modifier = Modifier.size(12.dp))
+                    Text("Pane Setup", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (showDrawingPrefsPopup) YcAccent.copy(alpha = 0.2f) else YcCard)
+                    .border(0.8.dp, if (showDrawingPrefsPopup) YcAccent else YcLine, RoundedCornerShape(6.dp))
+                    .clickable {
+                        showDrawingPrefsPopup = !showDrawingPrefsPopup
+                        if (showDrawingPrefsPopup) {
+                            customizingPaneIndicatorId = null
+                            editingDrawingId = null
+                        }
+                    }
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .testTag("quick_tool_settings_chip")
+            ) {
+                Icon(Icons.Default.Brush, contentDescription = "Tool settings & drawings", tint = YcAccent, modifier = Modifier.size(12.dp))
+                Text("Tool Setup", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -481,7 +591,7 @@ fun ChartsScreen(
                 Text(
                     text = when {
                         state.settings.drawingsLocked ->
-                            "Drawings are locked — unlock in Tools drawer to draw or erase"
+                            "Drawings are locked"
                         state.activeTool.isFreehand ->
                             "Freehand ${state.activeTool.label}: drag across chart to draw"
                         state.settings.stayInDrawingMode ->
@@ -493,6 +603,11 @@ fun ChartsScreen(
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
+                if (state.settings.drawingsLocked) {
+                    TextButton(onClick = { viewModel.toggleDrawingsLocked() }) {
+                        Text("Unlock", color = YcAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                }
                 TextButton(onClick = { viewModel.setDrawingTool(DrawingTool.CROSSHAIR) }) {
                     Text("Done", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
@@ -575,7 +690,19 @@ fun ChartsScreen(
                         onDrawingDelete = { viewModel.deleteDrawing(it) },
                         onToggleAutoScale = { viewModel.toggleAutoScale() },
                         onToggleLogScale = { viewModel.toggleLogScale() },
+                        onToggleDrawingsLocked = { viewModel.toggleDrawingsLocked() },
+                        onOpenDrawingSettings = { drw ->
+                            editingDrawingId = drw.id
+                            showDrawingPrefsPopup = false
+                            customizingPaneIndicatorId = null
+                        },
                         onIndicatorClick = { editingIndicator = it },
+                        onPaneCustomizeClick = { ind ->
+                            customizingPaneIndicatorId = ind.id
+                            showDrawingPrefsPopup = false
+                            editingDrawingId = null
+                        },
+                        onIndicatorUpdate = { viewModel.updateIndicator(it) },
                         onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) }
                     )
 
@@ -596,8 +723,63 @@ fun ChartsScreen(
                         onToggleLock = { viewModel.toggleDrawingsLocked() },
                         onToggleHide = { viewModel.toggleDrawingsHidden() },
                         onClearAll = { viewModel.clearDrawings() },
+                        onOpenToolSettings = {
+                            toolsDrawerOpen = false
+                            showDrawingPrefsPopup = true
+                        },
                         onDismiss = { toolsDrawerOpen = false }
                     )
+
+                    val paneOscillators = state.indicators.filter { !it.type.overlay && it.visible }
+                    val paneTargetInd = customizingPaneIndicatorId?.let { pid ->
+                        paneOscillators.firstOrNull { it.id == pid }
+                    }
+                    val editingDrawing = editingDrawingId?.let { targetId ->
+                        state.drawings.firstOrNull { it.id == targetId }
+                    }
+                    if (paneTargetInd != null) {
+                        PaneCustomizationPopup(
+                            paneIndicators = paneOscillators,
+                            selectedConfig = paneTargetInd,
+                            onSelectPane = { customizingPaneIndicatorId = it.id },
+                            onUpdateIndicator = { viewModel.updateIndicator(it) },
+                            onMovePane = { id, dir -> viewModel.moveIndicatorPane(id, dir) },
+                            onResetPane = { viewModel.resetIndicatorPane(it) },
+                            onOpenIndicatorSettings = { ind ->
+                                customizingPaneIndicatorId = null
+                                editingIndicator = ind
+                            },
+                            onDismiss = { customizingPaneIndicatorId = null }
+                        )
+                    } else if (editingDrawing != null) {
+                        DrawingToolSettingsPopup(
+                            drawing = editingDrawing,
+                            decimals = dec,
+                            onUpdate = { viewModel.updateDrawing(it) },
+                            onDelete = { id ->
+                                viewModel.deleteDrawing(id)
+                                editingDrawingId = null
+                            },
+                            onDismiss = { editingDrawingId = null }
+                        )
+                    } else if (showDrawingPrefsPopup) {
+                        DrawingPreferencesPopup(
+                            settings = state.settings,
+                            drawings = state.drawings,
+                            onSelectColor = { viewModel.setDrawingColor(it) },
+                            onToggleMagnet = { viewModel.toggleMagnetMode() },
+                            onToggleStayInDrawing = { viewModel.toggleStayInDrawingMode() },
+                            onToggleLockAll = { viewModel.toggleDrawingsLocked() },
+                            onToggleHideAll = { viewModel.toggleDrawingsHidden() },
+                            onSelectDrawingForEdit = { drw ->
+                                showDrawingPrefsPopup = false
+                                editingDrawingId = drw.id
+                            },
+                            onDeleteDrawing = { viewModel.deleteDrawing(it) },
+                            onClearAll = { viewModel.clearDrawings() },
+                            onDismiss = { showDrawingPrefsPopup = false }
+                        )
+                    }
 
                 // Floating Bar Replay Control Bar
                 if (state.replay.active) {
@@ -757,6 +939,13 @@ fun ChartsScreen(
                 onClick = { showReplay = true },
                 testTag = "toolbar_replay"
             )
+            ToolbarPillButton(
+                label = "Settings",
+                icon = Icons.Default.Tune,
+                active = showSettings,
+                onClick = { showSettings = true },
+                testTag = "toolbar_settings"
+            )
         }
     }
 
@@ -824,6 +1013,14 @@ fun ChartsScreen(
                 viewModel.removeIndicator(ind.id)
                 editingIndicator = null
             },
+            onOpenPaneSettings = if (!ind.type.overlay) {
+                {
+                    editingIndicator = null
+                    customizingPaneIndicatorId = ind.id
+                    showDrawingPrefsPopup = false
+                    editingDrawingId = null
+                }
+            } else null,
             onDismiss = { editingIndicator = null }
         )
     }
@@ -843,8 +1040,31 @@ fun ChartsScreen(
         ChartSettingsSheet(
             settings = state.settings,
             chartType = state.chartType,
+            activeIndicators = state.indicators,
             onUpdateSettings = { viewModel.updateSettings(it) },
             onSelectChartType = { viewModel.setChartType(it) },
+            onEditIndicator = { ind ->
+                showSettings = false
+                editingIndicator = ind
+            },
+            onOpenIndicators = {
+                showSettings = false
+                showIndicators = true
+            },
+            onOpenDrawingPreferences = {
+                showSettings = false
+                customizingPaneIndicatorId = null
+                showDrawingPrefsPopup = true
+            },
+            onOpenPanePreferences = {
+                showSettings = false
+                val firstOsc = state.indicators.firstOrNull { !it.type.overlay && it.visible }
+                if (firstOsc != null) {
+                    customizingPaneIndicatorId = firstOsc.id
+                    showDrawingPrefsPopup = false
+                    editingDrawingId = null
+                }
+            },
             onDismiss = { showSettings = false }
         )
     }
@@ -937,7 +1157,11 @@ private fun MultiPaneChartGrid(
     onDrawingDelete: (String) -> Unit,
     onToggleAutoScale: () -> Unit,
     onToggleLogScale: () -> Unit,
+    onToggleDrawingsLocked: () -> Unit,
+    onOpenDrawingSettings: (com.example.model.ChartDrawing) -> Unit,
     onIndicatorClick: (IndicatorConfig) -> Unit,
+    onPaneCustomizeClick: (IndicatorConfig) -> Unit,
+    onIndicatorUpdate: (IndicatorConfig) -> Unit,
     onLoadMoreHistory: (Int) -> Unit
 ) {
     val panes = state.panes
@@ -1019,7 +1243,11 @@ private fun MultiPaneChartGrid(
                 onDrawingDelete = onDrawingDelete,
                 onToggleAutoScale = if (!multiPane) onToggleAutoScale else null,
                 onToggleLogScale = if (!multiPane) onToggleLogScale else null,
+                onToggleDrawingsLocked = onToggleDrawingsLocked,
+                onOpenDrawingSettings = onOpenDrawingSettings,
                 onIndicatorClick = { ind -> if (isActive) onIndicatorClick(ind) },
+                onPaneCustomizeClick = { ind -> if (isActive) onPaneCustomizeClick(ind) },
+                onIndicatorUpdate = { ind -> if (isActive) onIndicatorUpdate(ind) },
                 chartKey = "${pane.instrument.key}:${pane.timeframe.id}",
                 loadingMoreHistory = pane.loadingMore,
                 hasMoreHistory = pane.hasMoreHistory,
@@ -1123,7 +1351,7 @@ private fun OhlcTag(prefix: String, value: String, color: Color) {
 }
 
 @Composable
-private fun BadgeTag(text: String, color: Color) {
+private fun BadgeTag(text: String, color: Color, onClick: (() -> Unit)? = null) {
     Text(
         text = text,
         color = color,
@@ -1132,6 +1360,7 @@ private fun BadgeTag(text: String, color: Color) {
         modifier = Modifier
             .clip(RoundedCornerShape(4.dp))
             .background(color.copy(alpha = 0.16f))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 5.dp, vertical = 1.dp)
     )
 }

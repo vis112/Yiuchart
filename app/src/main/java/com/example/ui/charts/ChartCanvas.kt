@@ -4,11 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,10 +20,15 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +61,7 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -70,6 +78,7 @@ import com.example.model.ChartSettings
 import com.example.model.ChartType
 import com.example.model.ComputedIndicator
 import com.example.model.CrosshairMode
+import com.example.model.DrawingLineStyle
 import com.example.model.DrawingTool
 import com.example.model.IndicatorConfig
 import com.example.model.IndicatorMarkerType
@@ -79,6 +88,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalYcColors
 import com.example.ui.theme.PlusJakartaSans
 import com.example.ui.theme.YcAccent
+import com.example.ui.theme.YcAmber
 import com.example.ui.theme.YcAmberSoft
 import com.example.ui.theme.YcBg
 import com.example.ui.theme.YcCard
@@ -141,7 +151,11 @@ fun ChartCanvas(
     onDrawingDelete: (String) -> Unit,
     onToggleAutoScale: (() -> Unit)? = null,
     onToggleLogScale: (() -> Unit)? = null,
+    onToggleDrawingsLocked: (() -> Unit)? = null,
+    onOpenDrawingSettings: ((ChartDrawing) -> Unit)? = null,
     onIndicatorClick: ((IndicatorConfig) -> Unit)? = null,
+    onPaneCustomizeClick: ((IndicatorConfig) -> Unit)? = null,
+    onIndicatorUpdate: ((IndicatorConfig) -> Unit)? = null,
     chartKey: String = "",
     loadingMoreHistory: Boolean = false,
     hasMoreHistory: Boolean = true,
@@ -166,25 +180,49 @@ fun ChartCanvas(
         }
     }
 
-    var barSpacing by remember { mutableFloatStateOf(if (compactMode) 11f else 15f) }
+    val defaultBarSpacing = remember(compactMode, density.density) {
+        with(density) { (if (compactMode) 7.5.dp else 10.5.dp).toPx() }
+    }
+    val minBarSpacing = remember(density.density) {
+        with(density) { 1.4.dp.toPx() }
+    }
+    val maxBarSpacing = remember(density.density) {
+        with(density) { 40.dp.toPx() }
+    }
+    var barSpacing by remember { mutableFloatStateOf(defaultBarSpacing) }
     var rightOffsetBars by remember { mutableFloatStateOf(3f) }
     var manualPriceLo by remember { mutableStateOf<Double?>(null) }
     var manualPriceHi by remember { mutableStateOf<Double?>(null) }
     var xhOn by remember { mutableStateOf(false) }
     var xhPos by remember { mutableStateOf<CrosshairPos?>(null) }
     var showXhHint by remember { mutableStateOf(false) }
+    var showLockedHint by remember { mutableStateOf(false) }
     var draftPoints by remember { mutableStateOf<List<ChartPoint>>(emptyList()) }
     var selectedDrawingId by remember { mutableStateOf<String?>(null) }
     var activeEditDrawing by remember { mutableStateOf<ChartDrawing?>(null) }
+    var isDraggingDrawing by remember { mutableStateOf(false) }
+    var autoSelectNextAdded by remember { mutableStateOf(false) }
+    var prevDrawingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var draggingAlertId by remember { mutableStateOf<String?>(null) }
     var draggingAlertPrice by remember { mutableStateOf<Double?>(null) }
     var plotWidthPx by remember { mutableFloatStateOf(0f) }
+    var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    var livePaneRatios by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+    var oscManualRanges by remember { mutableStateOf<Map<String, Pair<Double, Double>>>(emptyMap()) }
+    val oscBadgeBounds = remember { mutableMapOf<String, Pair<Float, Float>>() }
     var prevFirstCandleT by remember { mutableLongStateOf(0L) }
     var activeResetKey by remember { mutableStateOf(chartKey) }
 
+    val effectiveDrawings = remember(resolvedDrawings, activeEditDrawing) {
+        val ed = activeEditDrawing
+        if (ed == null) resolvedDrawings
+        else resolvedDrawings.map { if (it.id == ed.id) ed else it }
+    }
+
     val latestCandles by rememberUpdatedState(displayCandles)
     val latestAlerts by rememberUpdatedState(alerts)
-    val latestDrawings by rememberUpdatedState(resolvedDrawings)
+    val latestDrawings by rememberUpdatedState(effectiveDrawings)
     val latestTool by rememberUpdatedState(activeTool)
     val latestSettings by rememberUpdatedState(settings)
     val latestOscillators by rememberUpdatedState(oscillators)
@@ -194,6 +232,8 @@ fun ChartCanvas(
     val latestLoadingMoreHistory by rememberUpdatedState(loadingMoreHistory)
     val latestOnLoadMoreHistory by rememberUpdatedState(onLoadMoreHistory)
     val latestOnIndicatorClick by rememberUpdatedState(onIndicatorClick)
+    val latestOnPaneCustomizeClick by rememberUpdatedState(onPaneCustomizeClick)
+    val latestOnIndicatorUpdate by rememberUpdatedState(onIndicatorUpdate)
 
     LaunchedEffect(chartKey) {
         if (chartKey.isNotEmpty() && chartKey != activeResetKey) {
@@ -205,6 +245,7 @@ fun ChartCanvas(
             xhPos = null
             draftPoints = emptyList()
             selectedDrawingId = null
+            activeEditDrawing = null
             prevFirstCandleT = 0L
         }
     }
@@ -265,6 +306,39 @@ fun ChartCanvas(
         val sel = selectedDrawingId
         if (sel != null && drawings.none { it.id == sel }) {
             selectedDrawingId = null
+        }
+        val ed = activeEditDrawing
+        if (ed != null && !isDraggingDrawing) {
+            val persisted = drawings.firstOrNull { it.id == ed.id }
+            if (persisted == null || (persisted.points.size == ed.points.size &&
+                    persisted.points.indices.all { idx ->
+                        abs(persisted.points[idx].price - ed.points[idx].price) < 1e-8
+                    })
+            ) {
+                activeEditDrawing = null
+            }
+        }
+        if (autoSelectNextAdded) {
+            val added = drawings.lastOrNull { it.id !in prevDrawingIds }
+            if (added != null) {
+                selectedDrawingId = added.id
+                autoSelectNextAdded = false
+            }
+        }
+        prevDrawingIds = drawings.mapTo(HashSet()) { it.id }
+    }
+
+    LaunchedEffect(activeEditDrawing, isDraggingDrawing) {
+        if (activeEditDrawing != null && !isDraggingDrawing) {
+            delay(500L)
+            activeEditDrawing = null
+        }
+    }
+
+    LaunchedEffect(showLockedHint) {
+        if (showLockedHint) {
+            delay(2600L)
+            showLockedHint = false
         }
     }
 
@@ -329,6 +403,8 @@ fun ChartCanvas(
             .background(YcBg)
             .onSizeChanged { sz ->
                 val axisPx = with(density) { axisWidthDp.toPx() }
+                containerWidthPx = sz.width.toFloat()
+                containerHeightPx = sz.height.toFloat()
                 plotWidthPx = (sz.width - axisPx).coerceAtLeast(80f)
             }
     ) {
@@ -344,10 +420,26 @@ fun ChartCanvas(
                     fun currentAxisW(): Float = latestAxisWidthDp.toPx()
                     fun currentPlotW(): Float = (size.width - currentAxisW()).coerceAtLeast(80f)
 
+                    fun currentOscHeights(activeOsc: List<ComputedIndicator>): List<Float> {
+                        if (activeOsc.isEmpty()) return emptyList()
+                        val minMainH = 68.dp.toPx()
+                        val minPaneH = 38.dp.toPx()
+                        val availOscTotal = (totalH - timeH - minMainH).coerceAtLeast(minPaneH * activeOsc.size)
+                        val raw = activeOsc.map { osc ->
+                            val r = (livePaneRatios[osc.config.id] ?: osc.config.paneHeightRatio).coerceIn(0.08f, 0.72f)
+                            (totalH * r).coerceAtLeast(minPaneH)
+                        }
+                        val sum = raw.sum()
+                        return if (sum > availOscTotal && sum > 0f) {
+                            val scale = availOscTotal / sum
+                            raw.map { (it * scale).coerceAtLeast(minPaneH) }
+                        } else raw
+                    }
+
                     fun currentMainH(): Float {
-                        val oscCount = latestOscillators.count { it.config.visible }
-                        val oscHeightEach = if (oscCount > 0) min(84.dp.toPx(), totalH * 0.21f) else 0f
-                        return (totalH - timeH - oscCount * oscHeightEach).coerceAtLeast(80f)
+                        val activeOsc = latestOscillators.filter { it.config.visible }
+                        val heights = currentOscHeights(activeOsc)
+                        return (totalH - timeH - heights.sum()).coerceAtLeast(68.dp.toPx())
                     }
 
                     fun computeRange(data: List<Candle>, plotW: Float): Pair<Double, Double> {
@@ -421,7 +513,172 @@ fun ChartCanvas(
                             val (lo, hi) = computeRange(data, plotW)
                             val downPos = downChange.position
                             val downTime = System.currentTimeMillis()
-                            val touchSlop = 10.dp.toPx()
+                            val panTouchSlop = 14.dp.toPx()
+                            val densityFactor = density.density.coerceAtLeast(1f)
+                            val activeOscList = latestOscillators.filter { it.config.visible }
+                            val oscHeightsList = currentOscHeights(activeOscList)
+                            val oscTops = mutableListOf<Float>()
+                            run {
+                                var yAcc = mainH
+                                oscHeightsList.forEach { h ->
+                                    oscTops.add(yAcc)
+                                    yAcc += h
+                                }
+                            }
+
+                            fun computeOscAutoBounds(osc: ComputedIndicator): Pair<Double, Double> {
+                                val rBars = (data.size - 1).toFloat() + rightOffsetBars
+                                val vBars = (plotW / barSpacing).coerceAtLeast(3f)
+                                val lIdx = max(0, (rBars - vBars).toInt())
+                                val hIdx = min(data.size - 1, rBars.toInt() + 1)
+                                var oLo = osc.rangeMin ?: Double.POSITIVE_INFINITY
+                                var oHi = osc.rangeMax ?: Double.NEGATIVE_INFINITY
+                                if (osc.rangeMin == null || osc.rangeMax == null) {
+                                    for (line in osc.lines) {
+                                        for (i in lIdx..hIdx) {
+                                            val v = line.data.getOrNull(i) ?: continue
+                                            if (!v.isFinite()) continue
+                                            if (osc.rangeMin == null) oLo = min(oLo, v)
+                                            if (osc.rangeMax == null) oHi = max(oHi, v)
+                                        }
+                                    }
+                                    for (lvl in osc.levels) {
+                                        if (!lvl.isFinite()) continue
+                                        if (osc.rangeMin == null) oLo = min(oLo, lvl)
+                                        if (osc.rangeMax == null) oHi = max(oHi, lvl)
+                                    }
+                                    if (!oLo.isFinite() || !oHi.isFinite() || oHi <= oLo) {
+                                        oLo = -1.0; oHi = 1.0
+                                    } else {
+                                        val pad = (oHi - oLo) * 0.1
+                                        oLo -= pad; oHi += pad
+                                    }
+                                }
+                                return oLo to oHi
+                            }
+
+                            // 0. Indicator Pane Divider Drag -> Freely Resize Any Indicator Pane Height
+                            val hitDivIdx = if (activeOscList.isNotEmpty()) {
+                                oscTops.indices.minByOrNull { abs(downPos.y - oscTops[it]) }
+                                    ?.takeIf { abs(downPos.y - oscTops[it]) <= 18.dp.toPx() }
+                            } else null
+                            val onOscHeaderBadge = hitDivIdx != null &&
+                                downPos.y >= oscTops[hitDivIdx] + 2.dp.toPx() &&
+                                downPos.y <= oscTops[hitDivIdx] + 28.dp.toPx() &&
+                                downPos.x <= 280.dp.toPx()
+
+                            if (hitDivIdx != null && !onOscHeaderBadge) {
+                                downChange.consume()
+                                var divMoved = false
+                                val paneBottom = if (hitDivIdx == 0 && activeOscList.size == 1) {
+                                    totalH - timeH
+                                } else {
+                                    oscTops[hitDivIdx] + oscHeightsList[hitDivIdx]
+                                }
+                                val startTop = oscTops[hitDivIdx]
+                                val minPaneH = 38.dp.toPx()
+                                val minMainH = 68.dp.toPx()
+                                var latestHeights = oscHeightsList.toMutableList()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val pressed = ev.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    val ch = pressed[0]
+                                    val dy = ch.position.y - downPos.y
+                                    if (abs(dy) > 5.dp.toPx()) divMoved = true
+                                    if (divMoved && totalH > 120f) {
+                                        if (hitDivIdx == 0) {
+                                            val otherH = oscHeightsList.drop(1).sum()
+                                            val maxPane0H = (totalH - timeH - minMainH - otherH).coerceAtLeast(minPaneH)
+                                            val desiredH = (oscHeightsList[0] - dy).coerceIn(minPaneH, maxPane0H)
+                                            latestHeights[0] = desiredH
+                                            val targetOsc = activeOscList[0]
+                                            livePaneRatios = livePaneRatios + (targetOsc.config.id to (desiredH / totalH).coerceIn(0.08f, 0.72f))
+                                        } else {
+                                            val pairTotal = (oscHeightsList[hitDivIdx - 1] + oscHeightsList[hitDivIdx]).coerceAtLeast(minPaneH * 2f)
+                                            val newPrevH = (oscHeightsList[hitDivIdx - 1] + dy).coerceIn(minPaneH, pairTotal - minPaneH)
+                                            val newCurH = (pairTotal - newPrevH).coerceAtLeast(minPaneH)
+                                            latestHeights[hitDivIdx - 1] = newPrevH
+                                            latestHeights[hitDivIdx] = newCurH
+                                            val prevOsc = activeOscList[hitDivIdx - 1]
+                                            val curOsc = activeOscList[hitDivIdx]
+                                            livePaneRatios = livePaneRatios +
+                                                (prevOsc.config.id to (newPrevH / totalH).coerceIn(0.08f, 0.72f)) +
+                                                (curOsc.config.id to (newCurH / totalH).coerceIn(0.08f, 0.72f))
+                                        }
+                                    }
+                                    ch.consume()
+                                }
+                                if (divMoved) {
+                                    if (hitDivIdx == 0) {
+                                        val targetOsc = activeOscList[0]
+                                        val finalRatio = livePaneRatios[targetOsc.config.id] ?: targetOsc.config.paneHeightRatio
+                                        latestOnIndicatorUpdate?.invoke(targetOsc.config.copy(paneHeightRatio = finalRatio))
+                                    } else {
+                                        val prevOsc = activeOscList[hitDivIdx - 1]
+                                        val curOsc = activeOscList[hitDivIdx]
+                                        latestOnIndicatorUpdate?.invoke(
+                                            prevOsc.config.copy(paneHeightRatio = livePaneRatios[prevOsc.config.id] ?: prevOsc.config.paneHeightRatio)
+                                        )
+                                        latestOnIndicatorUpdate?.invoke(
+                                            curOsc.config.copy(paneHeightRatio = livePaneRatios[curOsc.config.id] ?: curOsc.config.paneHeightRatio)
+                                        )
+                                    }
+                                    livePaneRatios = emptyMap()
+                                } else if (System.currentTimeMillis() - downTime < 350L) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastAxisTapTime < 360L) {
+                                        lastAxisTapTime = 0L
+                                        val targetOsc = activeOscList[hitDivIdx]
+                                        latestOnIndicatorUpdate?.invoke(targetOsc.config.copy(paneHeightRatio = 0.22f))
+                                    } else {
+                                        lastAxisTapTime = now
+                                    }
+                                }
+                                continue
+                            }
+
+                            // 0b. Oscillator Right Value Axis Drag -> Vertical Zoom & Double-Tap Reset
+                            if (downPos.x > plotW && downPos.y > mainH && downPos.y < totalH - timeH && activeOscList.isNotEmpty()) {
+                                val oscIdx = oscTops.indices.firstOrNull { idx ->
+                                    downPos.y >= oscTops[idx] && downPos.y <= oscTops[idx] + oscHeightsList[idx]
+                                }
+                                if (oscIdx != null) {
+                                    downChange.consume()
+                                    val osc = activeOscList[oscIdx]
+                                    val (baseLo, baseHi) = oscManualRanges[osc.config.id] ?: computeOscAutoBounds(osc)
+                                    val mid = (baseLo + baseHi) * 0.5
+                                    var curHalf = ((baseHi - baseLo) * 0.5).coerceAtLeast(1e-6)
+                                    val startHalf = curHalf
+                                    var axisMoved = false
+                                    var prevY = downPos.y
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val pressed = ev.changes.filter { it.pressed }
+                                        if (pressed.isEmpty()) break
+                                        val ch = pressed[0]
+                                        if (abs(ch.position.y - downPos.y) > 5.dp.toPx()) axisMoved = true
+                                        val dyDp = (ch.position.y - prevY) / densityFactor
+                                        if (axisMoved && abs(dyDp) > 0.1f) {
+                                            val scale = exp((dyDp * 0.008f).coerceIn(-0.08f, 0.08f))
+                                            curHalf = (curHalf * scale).coerceIn(startHalf * 0.15, startHalf * 6.0)
+                                            oscManualRanges = oscManualRanges + (osc.config.id to ((mid - curHalf) to (mid + curHalf)))
+                                        }
+                                        prevY = ch.position.y
+                                        ch.consume()
+                                    }
+                                    if (!axisMoved && System.currentTimeMillis() - downTime < 350L) {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastAxisTapTime < 360L) {
+                                            lastAxisTapTime = 0L
+                                            oscManualRanges = oscManualRanges - osc.config.id
+                                        } else {
+                                            lastAxisTapTime = now
+                                        }
+                                    }
+                                    continue
+                                }
+                            }
 
                             // 1. Right Price Axis Drag -> Vertical Zoom (Height adjustment) & Double-Tap Reset
                             if (downPos.x > plotW && downPos.y <= mainH) {
@@ -436,10 +693,11 @@ fun ChartCanvas(
                                     val pressed = ev.changes.filter { it.pressed }
                                     if (pressed.isEmpty()) break
                                     val ch = pressed[0]
-                                    if (abs(ch.position.y - downPos.y) > 4.dp.toPx()) axisMoved = true
-                                    val dy = ch.position.y - prevY
-                                    if (axisMoved && abs(dy) > 0.2f) {
-                                        curHalf = (curHalf * exp(dy * 0.0045f)).coerceIn(baseHalf * 0.12, baseHalf * 6.0)
+                                    if (abs(ch.position.y - downPos.y) > 6.dp.toPx()) axisMoved = true
+                                    val dyDp = (ch.position.y - prevY) / densityFactor
+                                    if (axisMoved && abs(dyDp) > 0.1f) {
+                                        val scale = exp((dyDp * 0.0065f).coerceIn(-0.07f, 0.07f))
+                                        curHalf = (curHalf * scale).coerceIn(baseHalf * 0.12, baseHalf * 6.0)
                                         val nextLo = if (latestSettings.logScale) max(1e-8, startMid - curHalf) else startMid - curHalf
                                         val nextHi = max(nextLo + 1e-8, startMid + curHalf)
                                         manualPriceLo = nextLo
@@ -471,10 +729,11 @@ fun ChartCanvas(
                                     val pressed = ev.changes.filter { it.pressed }
                                     if (pressed.isEmpty()) break
                                     val ch = pressed[0]
-                                    if (abs(ch.position.x - downPos.x) > 4.dp.toPx()) axisMoved = true
-                                    val dx = ch.position.x - prevX
-                                    if (axisMoved && abs(dx) > 0.2f) {
-                                        barSpacing = (barSpacing * exp(dx * 0.0045f)).coerceIn(1.6f, 80f)
+                                    if (abs(ch.position.x - downPos.x) > 6.dp.toPx()) axisMoved = true
+                                    val dxDp = (ch.position.x - prevX) / densityFactor
+                                    if (axisMoved && abs(dxDp) > 0.1f) {
+                                        val scale = exp((dxDp * 0.0065f).coerceIn(-0.07f, 0.07f))
+                                        barSpacing = (barSpacing * scale).coerceIn(minBarSpacing, maxBarSpacing)
                                     }
                                     prevX = ch.position.x
                                     ch.consume()
@@ -483,7 +742,7 @@ fun ChartCanvas(
                                     val now = System.currentTimeMillis()
                                     if (now - lastTimeAxisTapTime < 360L) {
                                         lastTimeAxisTapTime = 0L
-                                        barSpacing = if (compactMode) 11f else 15f
+                                        barSpacing = defaultBarSpacing
                                         rightOffsetBars = 3f
                                     } else {
                                         lastTimeAxisTapTime = now
@@ -558,7 +817,7 @@ fun ChartCanvas(
                                 continue
                             }
 
-                            // 5. Check touchable drawing hit (select, drag handle to resize, or drag body to move)
+                            // 5. Check touchable drawing hit (1st-touch immediate select, resize handle, or move whole tool freely)
                             val isCursorTool = latestTool == DrawingTool.CROSSHAIR || latestTool == DrawingTool.DOT_CURSOR
                             if (isCursorTool && !latestSettings.drawingsHidden && downPos.x <= plotW && downPos.y <= mainH) {
                                 val visibleDrawings = latestDrawings
@@ -566,18 +825,28 @@ fun ChartCanvas(
                                     pos = downPos,
                                     drawings = visibleDrawings,
                                     selectedId = selectedDrawingId,
-                                    handleTol = 26.dp.toPx(),
-                                    bodyTol = 20.dp.toPx(),
+                                    handleTol = 32.dp.toPx(),
+                                    bodyTol = 26.dp.toPx(),
                                     plotW = plotW,
                                     mainH = mainH,
                                     xOf = { idx -> xOf(idx, data.size, plotW) },
                                     yOf = { p -> yOf(p, lo, hi, mainH) }
                                 )
-                                val canGrab = hit != null && !latestSettings.drawingsLocked &&
-                                    (hit.handleIndex != null || hit.drawing.id == selectedDrawingId)
-                                if (canGrab && hit != null) {
+                                if (hit != null) {
                                     selectedDrawingId = hit.drawing.id
+                                    if (latestSettings.drawingsLocked || hit.drawing.locked) {
+                                        showLockedHint = true
+                                        downChange.consume()
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            ev.changes.forEach { it.consume() }
+                                            if (ev.changes.none { it.pressed }) break
+                                        }
+                                        continue
+                                    }
+
                                     downChange.consume()
+                                    isDraggingDrawing = true
                                     val startPts = hit.drawing.points
                                     val startBar = idxAt(downPos.x, data.size, plotW)
                                     val startPrice = priceAt(downPos.y, lo, hi, mainH)
@@ -588,7 +857,7 @@ fun ChartCanvas(
                                         val pressed = ev.changes.filter { it.pressed }
                                         if (pressed.isEmpty()) break
                                         val ch = pressed[0]
-                                        if (hypot(ch.position.x - downPos.x, ch.position.y - downPos.y) > 5.dp.toPx()) {
+                                        if (hypot(ch.position.x - downPos.x, ch.position.y - downPos.y) > 4.dp.toPx()) {
                                             drwMoved = true
                                         }
                                         if (drwMoved) {
@@ -620,16 +889,28 @@ fun ChartCanvas(
                                         }
                                         ch.consume()
                                     }
+                                    isDraggingDrawing = false
                                     if (drwMoved) {
                                         onDrawingUpdate(latestEdited)
+                                    } else {
+                                        activeEditDrawing = null
                                     }
-                                    activeEditDrawing = null
                                     continue
                                 }
                             }
 
                             // 6. Freehand Brush / Highlighter capture
-                            if (latestTool.isFreehand && !latestSettings.drawingsLocked && downPos.x <= plotW && downPos.y <= mainH) {
+                            if (latestTool.isFreehand && downPos.x <= plotW && downPos.y <= mainH) {
+                                if (latestSettings.drawingsLocked) {
+                                    showLockedHint = true
+                                    downChange.consume()
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        ev.changes.forEach { it.consume() }
+                                        if (ev.changes.none { it.pressed }) break
+                                    }
+                                    continue
+                                }
                                 val freeTool = latestTool
                                 val firstBar = idxAt(downPos.x, data.size, plotW)
                                 val strokePts = mutableListOf(
@@ -653,20 +934,36 @@ fun ChartCanvas(
                                     ch.consume()
                                 }
                                 if (strokePts.size >= 2) {
+                                    autoSelectNextAdded = true
                                     onDrawingAdd(freeTool, strokePts)
                                 }
                                 draftPoints = emptyList()
                                 continue
                             }
 
-                            // 7. Drag-to-draw for 2-point drawing tools (keeps chart still while drawing!)
-                            if (latestTool.requiredPoints == 2 && !latestSettings.drawingsLocked &&
-                                draftPoints.isEmpty() && downPos.x <= plotW && downPos.y <= mainH
-                            ) {
+                            // 7. Interactive drag-or-tap placement for 1-point, 2-point & multi-point drawing tools
+                            if (latestTool.requiredPoints >= 1 && downPos.x <= plotW && downPos.y <= mainH) {
+                                if (latestSettings.drawingsLocked) {
+                                    showLockedHint = true
+                                    downChange.consume()
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        ev.changes.forEach { it.consume() }
+                                        if (ev.changes.none { it.pressed }) break
+                                    }
+                                    continue
+                                }
                                 val drawTool = latestTool
+                                val req = drawTool.requiredPoints
+                                val basePts = draftPoints
                                 val startPt = snapPoint(idxAt(downPos.x, data.size, plotW), priceAt(downPos.y, lo, hi, mainH), data)
                                 var toolMoved = false
                                 var toolMulti = false
+                                var latestCurPt = startPt
+
+                                if (req == 1 || basePts.isNotEmpty()) {
+                                    draftPoints = basePts + startPt
+                                }
                                 downChange.consume()
                                 while (true) {
                                     val ev = awaitPointerEvent()
@@ -674,32 +971,58 @@ fun ChartCanvas(
                                     if (pressed.isEmpty()) break
                                     if (pressed.size >= 2) {
                                         toolMulti = true
-                                        draftPoints = emptyList()
+                                        draftPoints = basePts
                                         pressed.forEach { it.consume() }
                                         continue
                                     }
                                     if (!toolMulti) {
                                         val ch = pressed[0]
-                                        if (hypot(ch.position.x - downPos.x, ch.position.y - downPos.y) > 10.dp.toPx()) {
+                                        if (hypot(ch.position.x - downPos.x, ch.position.y - downPos.y) > 8.dp.toPx()) {
                                             toolMoved = true
                                         }
-                                        if (toolMoved) {
-                                            val curX = ch.position.x.coerceIn(0f, plotW)
-                                            val curY = ch.position.y.coerceIn(4f, mainH - 4f)
-                                            val endPt = snapPoint(idxAt(curX, data.size, plotW), priceAt(curY, lo, hi, mainH), data)
-                                            draftPoints = listOf(startPt, endPt)
+                                        val curX = ch.position.x.coerceIn(0f, plotW)
+                                        val curY = ch.position.y.coerceIn(4f, mainH - 4f)
+                                        val curPt = snapPoint(idxAt(curX, data.size, plotW), priceAt(curY, lo, hi, mainH), data)
+                                        latestCurPt = curPt
+                                        if (toolMoved || req == 1 || basePts.isNotEmpty()) {
+                                            draftPoints = if (basePts.isEmpty()) {
+                                                if (req == 1) listOf(curPt) else listOf(startPt, curPt)
+                                            } else {
+                                                basePts + curPt
+                                            }
                                         }
                                         ch.consume()
                                     }
                                 }
                                 if (!toolMulti) {
-                                    if (toolMoved && draftPoints.size == 2) {
-                                        onDrawingAdd(drawTool, draftPoints)
-                                        draftPoints = emptyList()
-                                    } else if (!toolMoved && System.currentTimeMillis() - downTime < 360L) {
-                                        draftPoints = listOf(startPt)
-                                    } else {
-                                        draftPoints = emptyList()
+                                    when {
+                                        req == 1 -> {
+                                            val finalPts = listOf(latestCurPt)
+                                            autoSelectNextAdded = true
+                                            onDrawingAdd(drawTool, finalPts)
+                                            draftPoints = emptyList()
+                                        }
+                                        basePts.isEmpty() && req == 2 -> {
+                                            if (toolMoved && draftPoints.size == 2) {
+                                                autoSelectNextAdded = true
+                                                onDrawingAdd(drawTool, draftPoints)
+                                                draftPoints = emptyList()
+                                            } else if (!toolMoved && System.currentTimeMillis() - downTime < 380L) {
+                                                draftPoints = listOf(startPt)
+                                            } else {
+                                                draftPoints = emptyList()
+                                            }
+                                        }
+                                        else -> {
+                                            val nextPts = basePts + latestCurPt
+                                            if (nextPts.size >= req) {
+                                                autoSelectNextAdded = true
+                                                onDrawingAdd(drawTool, nextPts)
+                                                draftPoints = emptyList()
+                                            } else {
+                                                draftPoints = nextPts
+                                            }
+                                        }
                                     }
                                 }
                                 continue
@@ -714,12 +1037,15 @@ fun ChartCanvas(
                                 }
                             }
 
-                            // 9. Main pointer tracking loop (2-finger focal pinch zoom + 1:1 natural pan)
+                            // 9. Main pointer tracking loop (damped pinch zoom + calm, controlled pan)
                             var moved = false
                             var multiTouch = false
                             var prevCentroid = downPos
                             var prevSpanX = 0f
                             var prevSpanY = 0f
+                            val minPinchSpan = 48.dp.toPx()
+                            val maxFrameDelta = 28.dp.toPx()
+                            val panSensitivity = 0.72f
 
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -740,23 +1066,28 @@ fun ChartCanvas(
                                         prevSpanY = spanY
                                     } else {
                                         val focalIdx = idxAt(prevCentroid.x, data.size, plotW)
-                                        if (prevSpanX > 64f && spanX > 64f && spanX >= spanY * 0.5f) {
-                                            val zoomX = (spanX / prevSpanX).coerceIn(0.88f, 1.14f)
-                                            barSpacing = (barSpacing * zoomX).coerceIn(1.6f, 80f)
+                                        val prevDist = hypot(prevSpanX, prevSpanY)
+                                        val curDist = hypot(spanX, spanY)
+                                        if (prevDist > minPinchSpan && curDist > minPinchSpan) {
+                                            val isPureVerticalPinch = spanY > spanX * 1.85f && prevSpanY > minPinchSpan
+                                            if (isPureVerticalPinch) {
+                                                val (curLo, curHi) = computeRange(data, plotW)
+                                                val mid = (curLo + curHi) * 0.5
+                                                val rawRatio = (prevSpanY / spanY).toDouble()
+                                                val dampedRatio = rawRatio.pow(0.55).coerceIn(0.95, 1.05)
+                                                val nextHalf = ((curHi - curLo) * 0.5 * dampedRatio).coerceAtLeast(1e-9)
+                                                manualPriceLo = if (latestSettings.logScale) max(1e-8, mid - nextHalf) else mid - nextHalf
+                                                manualPriceHi = max((manualPriceLo ?: 0.0) + 1e-8, mid + nextHalf)
+                                            } else {
+                                                val rawZoom = (curDist / prevDist).toDouble()
+                                                val dampedZoom = rawZoom.pow(0.65).toFloat().coerceIn(0.94f, 1.06f)
+                                                barSpacing = (barSpacing * dampedZoom).coerceIn(minBarSpacing, maxBarSpacing)
+                                            }
                                         }
                                         val rightBarAfter = focalIdx + (plotW - centroid.x) / barSpacing
                                         rightOffsetBars = (rightBarAfter - (data.size - 1)).coerceIn(-data.size + 4f, 60f)
 
-                                        if (prevSpanY > 88f && spanY > 88f && spanY > spanX * 1.25f) {
-                                            val (curLo, curHi) = computeRange(data, plotW)
-                                            val mid = (curLo + curHi) * 0.5
-                                            val ratio = (prevSpanY / spanY).toDouble().coerceIn(0.88, 1.14)
-                                            val nextHalf = ((curHi - curLo) * 0.5 * ratio).coerceAtLeast(1e-9)
-                                            manualPriceLo = if (latestSettings.logScale) max(1e-8, mid - nextHalf) else mid - nextHalf
-                                            manualPriceHi = max((manualPriceLo ?: 0.0) + 1e-8, mid + nextHalf)
-                                        }
-
-                                        val dyC = (centroid.y - prevCentroid.y).coerceIn(-100f, 100f)
+                                        val dyC = ((centroid.y - prevCentroid.y) * panSensitivity).coerceIn(-maxFrameDelta, maxFrameDelta)
                                         if ((manualPriceLo != null && manualPriceHi != null) || !latestSettings.autoScale) {
                                             val (curLo, curHi) = computeRange(data, plotW)
                                             val span = (curHi - curLo).coerceAtLeast(1e-9)
@@ -775,7 +1106,7 @@ fun ChartCanvas(
                                     val ch = pressed[0]
                                     val pos = ch.position
                                     if (!multiTouch) {
-                                        if (!moved && hypot(pos.x - downPos.x, pos.y - downPos.y) > touchSlop) {
+                                        if (!moved && hypot(pos.x - downPos.x, pos.y - downPos.y) > panTouchSlop) {
                                             moved = true
                                             prevCentroid = pos
                                         } else if (grabbingXh) {
@@ -789,13 +1120,30 @@ fun ChartCanvas(
                                             onCrosshairBarChanged(roundIdx)
                                             prevCentroid = pos
                                         } else if (moved) {
+                                            val downOscIdx = if (downPos.x <= plotW && downPos.y > mainH && downPos.y < totalH - timeH) {
+                                                oscTops.indices.firstOrNull { idx ->
+                                                    downPos.y >= oscTops[idx] && downPos.y <= oscTops[idx] + oscHeightsList[idx]
+                                                }
+                                            } else null
                                             val canPanChart = isCursorTool || latestTool == DrawingTool.ERASER || latestSettings.drawingsLocked
                                             if (canPanChart) {
-                                                val dx = (pos.x - prevCentroid.x).coerceIn(-120f, 120f)
-                                                val dy = (pos.y - prevCentroid.y).coerceIn(-120f, 120f)
+                                                val rawDx = (pos.x - prevCentroid.x).coerceIn(-maxFrameDelta, maxFrameDelta)
+                                                val rawDy = (pos.y - prevCentroid.y).coerceIn(-maxFrameDelta, maxFrameDelta)
+                                                val dx = rawDx * panSensitivity
+                                                val dy = rawDy * panSensitivity
                                                 // Finger right (dx > 0) -> candles move right -> rightOffsetBars decreases
                                                 rightOffsetBars = (rightOffsetBars - dx / barSpacing).coerceIn(-data.size + 4f, 60f)
-                                                if ((manualPriceLo != null && manualPriceHi != null) || !latestSettings.autoScale) {
+                                                if (downOscIdx != null) {
+                                                    val osc = activeOscList[downOscIdx]
+                                                    val paneH = oscHeightsList[downOscIdx].coerceAtLeast(40f)
+                                                    val isVerticalIntent = oscManualRanges.containsKey(osc.config.id) || abs(rawDy) > abs(rawDx) * 1.25f
+                                                    if (isVerticalIntent) {
+                                                        val (curLo, curHi) = oscManualRanges[osc.config.id] ?: computeOscAutoBounds(osc)
+                                                        val span = (curHi - curLo).coerceAtLeast(1e-6)
+                                                        val shift = (dy.toDouble() / paneH) * span
+                                                        oscManualRanges = oscManualRanges + (osc.config.id to ((curLo + shift) to (curHi + shift)))
+                                                    }
+                                                } else if ((manualPriceLo != null && manualPriceHi != null) || !latestSettings.autoScale) {
                                                     val (curLo, curHi) = computeRange(data, plotW)
                                                     val span = (curHi - curLo).coerceAtLeast(1e-9)
                                                     val shift = (dy.toDouble() / mainH) * span
@@ -817,32 +1165,30 @@ fun ChartCanvas(
                             if (!moved && !multiTouch && !grabbingXh && elapsed < 360 && downPos.x <= plotW && downPos.y <= mainH) {
                                 val tool = latestTool
                                 val (tapLo, tapHi) = computeRange(data, plotW)
-                                if (tool == DrawingTool.ERASER && !latestSettings.drawingsLocked) {
-                                    val hit = findHitDrawing(
-                                        pos = downPos,
-                                        drawings = latestDrawings,
-                                        selectedId = null,
-                                        handleTol = 26.dp.toPx(),
-                                        bodyTol = 22.dp.toPx(),
-                                        plotW = plotW,
-                                        mainH = mainH,
-                                        xOf = { idx -> xOf(idx, data.size, plotW) },
-                                        yOf = { p -> yOf(p, tapLo, tapHi, mainH) }
-                                    )
-                                    if (hit != null) {
-                                        if (selectedDrawingId == hit.drawing.id) selectedDrawingId = null
-                                        onDrawingDelete(hit.drawing.id)
-                                    }
-                                } else if (tool.requiredPoints > 0 && !latestSettings.drawingsLocked) {
-                                    val rawIdx = idxAt(downPos.x, data.size, plotW)
-                                    val rawPrice = priceAt(downPos.y, tapLo, tapHi, mainH)
-                                    val pt = snapPoint(rawIdx, rawPrice, data)
-                                    val nextPts = draftPoints + pt
-                                    if (nextPts.size >= tool.requiredPoints) {
-                                        onDrawingAdd(tool, nextPts)
-                                        draftPoints = emptyList()
+                                if (tool == DrawingTool.ERASER) {
+                                    if (latestSettings.drawingsLocked) {
+                                        showLockedHint = true
                                     } else {
-                                        draftPoints = nextPts
+                                        val hit = findHitDrawing(
+                                            pos = downPos,
+                                            drawings = latestDrawings,
+                                            selectedId = null,
+                                            handleTol = 32.dp.toPx(),
+                                            bodyTol = 26.dp.toPx(),
+                                            plotW = plotW,
+                                            mainH = mainH,
+                                            xOf = { idx -> xOf(idx, data.size, plotW) },
+                                            yOf = { p -> yOf(p, tapLo, tapHi, mainH) }
+                                        )
+                                        if (hit != null) {
+                                            if (hit.drawing.locked) {
+                                                selectedDrawingId = hit.drawing.id
+                                                showLockedHint = true
+                                            } else {
+                                                if (selectedDrawingId == hit.drawing.id) selectedDrawingId = null
+                                                onDrawingDelete(hit.drawing.id)
+                                            }
+                                        }
                                     }
                                 } else if (isCursorTool) {
                                     val hit = if (!latestSettings.drawingsHidden) {
@@ -850,8 +1196,8 @@ fun ChartCanvas(
                                             pos = downPos,
                                             drawings = latestDrawings,
                                             selectedId = selectedDrawingId,
-                                            handleTol = 26.dp.toPx(),
-                                            bodyTol = 20.dp.toPx(),
+                                            handleTol = 32.dp.toPx(),
+                                            bodyTol = 26.dp.toPx(),
                                             plotW = plotW,
                                             mainH = mainH,
                                             xOf = { idx -> xOf(idx, data.size, plotW) },
@@ -860,7 +1206,7 @@ fun ChartCanvas(
                                     } else null
 
                                     if (hit != null) {
-                                        selectedDrawingId = if (selectedDrawingId == hit.drawing.id) null else hit.drawing.id
+                                        selectedDrawingId = hit.drawing.id
                                     } else {
                                         selectedDrawingId = null
                                         if (latestSettings.crosshairMode != CrosshairMode.OFF) {
@@ -890,14 +1236,29 @@ fun ChartCanvas(
                             } else if (!moved && !multiTouch && !grabbingXh && elapsed < 360 &&
                                 downPos.x <= plotW && downPos.y > mainH && downPos.y < (totalH - timeH)
                             ) {
-                                val activeOsc = latestOscillators.filter { it.config.visible }
-                                val oscHeightEach = if (activeOsc.isNotEmpty()) min(84.dp.toPx(), totalH * 0.21f) else 0f
-                                if (oscHeightEach > 0f) {
-                                    val oscIdx = ((downPos.y - mainH) / oscHeightEach).toInt()
-                                    if (oscIdx in activeOsc.indices) {
-                                        val paneTop = mainH + oscIdx * oscHeightEach
-                                        if (downPos.y - paneTop <= 28.dp.toPx() && downPos.x <= 210.dp.toPx()) {
-                                            latestOnIndicatorClick?.invoke(activeOsc[oscIdx].config)
+                                val oscIdx = oscTops.indices.firstOrNull { idx ->
+                                    downPos.y >= oscTops[idx] && downPos.y <= oscTops[idx] + oscHeightsList[idx]
+                                }
+                                if (oscIdx != null) {
+                                    val paneTop = oscTops[oscIdx]
+                                    val oscCfg = activeOscList[oscIdx].config
+                                    val bounds = oscBadgeBounds[oscCfg.id]
+                                    val indRightX = bounds?.first ?: 180.dp.toPx()
+                                    val paneRightX = bounds?.second ?: (indRightX + 76.dp.toPx())
+                                    if (downPos.y - paneTop <= 32.dp.toPx() && downPos.x <= paneRightX) {
+                                        if (downPos.x > indRightX && latestOnPaneCustomizeClick != null) {
+                                            latestOnPaneCustomizeClick?.invoke(oscCfg)
+                                        } else {
+                                            latestOnIndicatorClick?.invoke(oscCfg)
+                                        }
+                                    } else {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastTapTime < 340L && hypot(downPos.x - lastTapPos.x, downPos.y - lastTapPos.y) < 36.dp.toPx()) {
+                                            lastTapTime = 0L
+                                            oscManualRanges = oscManualRanges - oscCfg.id
+                                        } else {
+                                            lastTapTime = now
+                                            lastTapPos = downPos
                                         }
                                     }
                                 }
@@ -912,9 +1273,23 @@ fun ChartCanvas(
             val timeH = (if (compactMode) 18 else 24).dp.toPx()
             val plotW = (size.width - axisW).coerceAtLeast(80f)
             val totalH = size.height
-            val oscCount = oscillators.count { it.config.visible }
-            val oscHeightEach = if (oscCount > 0) min(84.dp.toPx(), totalH * 0.21f) else 0f
-            val mainH = (totalH - timeH - oscCount * oscHeightEach).coerceAtLeast(80f)
+            val activeOsc = oscillators.filter { it.config.visible }
+            val oscHeights = if (activeOsc.isNotEmpty()) {
+                val minMainH = 68.dp.toPx()
+                val minPaneH = 38.dp.toPx()
+                val availOscTotal = (totalH - timeH - minMainH).coerceAtLeast(minPaneH * activeOsc.size)
+                val raw = activeOsc.map { osc ->
+                    val r = (livePaneRatios[osc.config.id] ?: osc.config.paneHeightRatio).coerceIn(0.08f, 0.72f)
+                    (totalH * r).coerceAtLeast(minPaneH)
+                }
+                val sum = raw.sum()
+                if (sum > availOscTotal && sum > 0f) {
+                    val scale = availOscTotal / sum
+                    raw.map { (it * scale).coerceAtLeast(minPaneH) }
+                } else raw
+            } else emptyList()
+            val oscCount = activeOsc.size
+            val mainH = (totalH - timeH - oscHeights.sum()).coerceAtLeast(68.dp.toPx())
 
             val rightBar = (displayCandles.size - 1).toFloat() + rightOffsetBars
             val visibleBars = (plotW / barSpacing).coerceAtLeast(3f)
@@ -959,33 +1334,81 @@ fun ChartCanvas(
                 logScale = settings.logScale
             )
 
-            // 1. Grid lines (clipped to chart plot area)
+            // 0. Per-pane background fills (drawn under vertical grid lines)
+            if (activeOsc.isNotEmpty()) {
+                var bgY = mainH
+                activeOsc.forEachIndexed { idx, osc ->
+                    val ph = oscHeights[idx]
+                    val bgHex = osc.config.paneBgColorHex
+                    val bgAlpha = osc.config.paneBgAlpha.coerceIn(0f, 0.9f)
+                    val bgCol = if (bgHex != 0L) Color(bgHex).copy(alpha = bgAlpha) else palette.surface.copy(alpha = bgAlpha)
+                    drawRect(
+                        color = bgCol,
+                        topLeft = Offset(0f, bgY),
+                        size = Size(size.width, ph)
+                    )
+                    bgY += ph
+                }
+            }
+
+            // 1. Grid lines (crisp, high-visibility H/V grid clipped to chart plot area)
+            val baseGridColor = when {
+                settings.gridColorHex != 0L -> Color(settings.gridColorHex)
+                palette.isDark -> Color(0xFF343B4E)
+                else -> Color(0xFFCBD5E1)
+            }
+            val gridColor = baseGridColor.copy(alpha = settings.gridAlpha.coerceIn(0.15f, 1f))
+            val gridStroke = max(1.4f, 0.85.dp.toPx())
+            val gridEffect = if (settings.gridDashed) PathEffect.dashPathEffect(floatArrayOf(6f, 6f)) else null
+
             if (settings.showGrid) {
-                clipRect(left = 0f, top = 0f, right = plotW, bottom = mainH) {
-                    if (niceTicks.isNotEmpty()) {
-                        for (tick in niceTicks) {
-                            val gy = yOf(tick)
-                            if (gy in 2f..(mainH - 2f)) {
-                                drawLine(palette.line.copy(alpha = 0.7f), Offset(0f, gy), Offset(plotW, gy), strokeWidth = 1f)
+                if (settings.gridShowHorizontal) {
+                    clipRect(left = 0f, top = 0f, right = plotW, bottom = mainH) {
+                        if (niceTicks.isNotEmpty()) {
+                            for (tick in niceTicks) {
+                                val gy = yOf(tick)
+                                if (gy in 2f..(mainH - 2f)) {
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(0f, gy),
+                                        end = Offset(plotW, gy),
+                                        strokeWidth = gridStroke,
+                                        pathEffect = gridEffect
+                                    )
+                                }
                             }
-                        }
-                    } else {
-                        val gridRows = if (compactMode) 5 else 8
-                        for (r in 1 until gridRows) {
-                            val gy = mainH * r / gridRows
-                            drawLine(palette.line.copy(alpha = 0.7f), Offset(0f, gy), Offset(plotW, gy), strokeWidth = 1f)
+                        } else {
+                            val gridRows = if (compactMode) 5 else 8
+                            for (r in 1 until gridRows) {
+                                val gy = mainH * r / gridRows
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(0f, gy),
+                                    end = Offset(plotW, gy),
+                                    strokeWidth = gridStroke,
+                                    pathEffect = gridEffect
+                                )
+                            }
                         }
                     }
                 }
-                clipRect(left = 0f, top = 0f, right = plotW, bottom = totalH - timeH) {
-                    val stepBars = max(1, (visibleBars / 4f).roundToInt())
-                    var b = ((loIdx / stepBars) * stepBars)
-                    while (b <= hiIdx) {
-                        val gx = xOf(b.toFloat())
-                        if (gx in 0f..plotW) {
-                            drawLine(palette.line.copy(alpha = 0.7f), Offset(gx, 0f), Offset(gx, totalH - timeH), strokeWidth = 1f)
+                if (settings.gridShowVertical) {
+                    clipRect(left = 0f, top = 0f, right = plotW, bottom = totalH - timeH) {
+                        val stepBars = max(1, (visibleBars / (if (compactMode) 3.5f else 5f)).roundToInt())
+                        var b = ((loIdx / stepBars) * stepBars)
+                        while (b <= hiIdx) {
+                            val gx = xOf(b.toFloat())
+                            if (gx in 1f..(plotW - 1f)) {
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(gx, 0f),
+                                    end = Offset(gx, totalH - timeH),
+                                    strokeWidth = gridStroke,
+                                    pathEffect = gridEffect
+                                )
+                            }
+                            b += stepBars
                         }
-                        b += stepBars
                     }
                 }
             }
@@ -1147,7 +1570,7 @@ fun ChartCanvas(
                                     reusableLinePath,
                                     lineCol,
                                     style = Stroke(
-                                        width = if (line.isDashed) 1.6f else 1.9f,
+                                        width = if (line.isDashed) max(1.6f, 1.05.dp.toPx()) else max(2.2f, 1.3.dp.toPx()),
                                         cap = StrokeCap.Round,
                                         pathEffect = if (line.isDashed) PathEffect.dashPathEffect(floatArrayOf(10f, 6f)) else null
                                     )
@@ -1158,13 +1581,7 @@ fun ChartCanvas(
                 }
 
                 // 5. Drawings + Draft preview
-                val rawVisibleDrawings = if (settings.drawingsHidden) emptyList() else resolvedDrawings
-                val edited = activeEditDrawing
-                val visibleDrawings = if (edited != null) {
-                    rawVisibleDrawings.map { if (it.id == edited.id) edited else it }
-                } else {
-                    rawVisibleDrawings
-                }
+                val visibleDrawings = if (settings.drawingsHidden) emptyList() else effectiveDrawings
                 drawChartDrawings(
                     drawings = visibleDrawings,
                     selectedDrawingId = selectedDrawingId,
@@ -1183,7 +1600,8 @@ fun ChartCanvas(
             }
 
             // 6. Right Price Axis Background Ticks (drawn beneath live price & alert tags)
-            drawLine(palette.line, Offset(plotW, 0f), Offset(plotW, totalH - timeH), strokeWidth = 1.2f)
+            val paneDividerCol = if (palette.isDark) Color(0xFF454E66) else Color(0xFF94A3B8)
+            drawLine(paneDividerCol, Offset(plotW, 0f), Offset(plotW, totalH - timeH), strokeWidth = max(1.8f, 1.dp.toPx()))
             val lastCandle = candles.last()
             val lastClose = lastCandle.c
             val lastUp = lastCandle.c >= lastCandle.o
@@ -1363,15 +1781,36 @@ fun ChartCanvas(
             }
 
             // 9. Oscillator Sub-Panes (STRICTLY clipped per pane)
-            val activeOsc = oscillators.filter { it.config.visible }
+            var curPaneTop = mainH
             activeOsc.forEachIndexed { idx, osc ->
-                val paneTop = mainH + idx * oscHeightEach
-                val paneBottom = paneTop + oscHeightEach
-                drawLine(palette.line, Offset(0f, paneTop), Offset(size.width, paneTop), strokeWidth = 1.2f)
+                val paneH = oscHeights[idx]
+                val paneTop = curPaneTop
+                val paneBottom = paneTop + paneH
+                curPaneTop = paneBottom
 
-                var oLo = osc.rangeMin ?: Double.POSITIVE_INFINITY
-                var oHi = osc.rangeMax ?: Double.NEGATIVE_INFINITY
-                if (osc.rangeMin == null || osc.rangeMax == null) {
+                val divColor = if (osc.config.paneDividerColorHex != 0L) Color(osc.config.paneDividerColorHex) else paneDividerCol
+                val divStroke = max(1.5f, osc.config.paneDividerWidthDp.coerceIn(0.5f, 4f).dp.toPx())
+                drawLine(
+                    color = divColor,
+                    start = Offset(0f, paneTop),
+                    end = Offset(size.width, paneTop),
+                    strokeWidth = divStroke
+                )
+                if (!compactMode) {
+                    val gripW = 30.dp.toPx()
+                    val gripH = 3.2.dp.toPx()
+                    drawRoundRect(
+                        color = palette.muted.copy(alpha = 0.8f),
+                        topLeft = Offset(plotW / 2f - gripW / 2f, paneTop - gripH / 2f),
+                        size = Size(gripW, gripH),
+                        cornerRadius = CornerRadius(gripH / 2f, gripH / 2f)
+                    )
+                }
+
+                val manualRange = oscManualRanges[osc.config.id]
+                var oLo = manualRange?.first ?: (osc.rangeMin ?: Double.POSITIVE_INFINITY)
+                var oHi = manualRange?.second ?: (osc.rangeMax ?: Double.NEGATIVE_INFINITY)
+                if (manualRange == null && (osc.rangeMin == null || osc.rangeMax == null)) {
                     for (line in osc.lines) {
                         for (i in loIdx..hiIdx) {
                             val v = line.data.getOrNull(i) ?: continue
@@ -1386,29 +1825,34 @@ fun ChartCanvas(
                         if (osc.rangeMax == null) oHi = max(oHi, lvl)
                     }
                     if (!oLo.isFinite() || !oHi.isFinite() || oHi <= oLo) {
-                        oLo = -1.0; oHi = 1.0
+                        oLo = osc.rangeMin ?: -1.0
+                        oHi = max(oLo + 1.0, osc.rangeMax ?: 1.0)
                     } else {
                         val p = (oHi - oLo) * 0.1
-                        oLo -= p; oHi += p
+                        if (osc.rangeMin == null) oLo -= p
+                        if (osc.rangeMax == null) oHi += p
                     }
                 }
                 val span = (oHi - oLo).coerceAtLeast(1e-9)
                 fun oy(v: Double): Float {
-                    val innerH = oscHeightEach - 16.dp.toPx()
+                    val innerH = (paneH - 16.dp.toPx()).coerceAtLeast(16f)
                     return paneBottom - 6.dp.toPx() - (((v - oLo) / span) * innerH).toFloat()
                 }
 
                 clipRect(left = 0f, top = paneTop, right = plotW, bottom = paneBottom) {
-                    for (lvl in osc.levels) {
-                        val ly = oy(lvl)
-                        if (ly in paneTop..paneBottom) {
-                            drawLine(
-                                color = palette.muted.copy(alpha = 0.32f),
-                                start = Offset(0f, ly),
-                                end = Offset(plotW, ly),
-                                strokeWidth = 1f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
-                            )
+                    if (osc.config.paneShowGrid && osc.config.paneShowLevels) {
+                        for (lvl in osc.levels) {
+                            val ly = oy(lvl)
+                            if (ly in paneTop..paneBottom) {
+                                drawLine(
+                                    color = if (settings.showGrid) baseGridColor.copy(alpha = (settings.gridAlpha * 0.85f).coerceIn(0.25f, 0.9f))
+                                    else palette.muted.copy(alpha = 0.45f),
+                                    start = Offset(0f, ly),
+                                    end = Offset(plotW, ly),
+                                    strokeWidth = max(1.2f, 0.7.dp.toPx()),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+                                )
+                            }
                         }
                     }
 
@@ -1444,7 +1888,12 @@ fun ChartCanvas(
                                 val v = line.data.getOrNull(i) ?: continue
                                 val vx = xOf(i.toFloat())
                                 val vy = oy(v)
-                                val col = if (v >= 0) bullColor.copy(alpha = 0.72f) else bearColor.copy(alpha = 0.72f)
+                                val customCol = line.barColorHexes?.getOrNull(i)
+                                val col = when {
+                                    customCol != null -> Color(customCol).copy(alpha = 0.78f)
+                                    v >= 0 -> bullColor.copy(alpha = 0.72f)
+                                    else -> bearColor.copy(alpha = 0.72f)
+                                }
                                 drawRect(
                                     color = col,
                                     topLeft = Offset(vx - hw / 2f, min(zeroY, vy)),
@@ -1477,7 +1926,7 @@ fun ChartCanvas(
                                     reusableLinePath,
                                     Color(line.colorHex),
                                     style = Stroke(
-                                        width = if (line.isDashed) 1.5f else 1.8f,
+                                        width = if (line.isDashed) max(1.6f, 1.05.dp.toPx()) else max(2.2f, 1.3.dp.toPx()),
                                         cap = StrokeCap.Round,
                                         pathEffect = if (line.isDashed) PathEffect.dashPathEffect(floatArrayOf(9f, 5f)) else null
                                     )
@@ -1525,6 +1974,37 @@ fun ChartCanvas(
                         m,
                         topLeft = Offset(badgeX + padH + dotR * 2 + 5.dp.toPx(), badgeY + padV)
                     )
+
+                    val paneText = "Pane ⚙"
+                    val pm = textCache.getOrPut("osc_pane_btn") {
+                        textMeasurer.measure(
+                            paneText,
+                            TextStyle(fontFamily = PlusJakartaSans, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = palette.accent),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    val pBadgeX = badgeX + badgeW + 5.dp.toPx()
+                    val pBadgeW = padH * 1.6f + pm.size.width
+                    if (pBadgeX + pBadgeW <= plotW - 4.dp.toPx()) {
+                        drawRoundRect(
+                            color = palette.surface.copy(alpha = 0.92f),
+                            topLeft = Offset(pBadgeX, badgeY),
+                            size = Size(pBadgeW, badgeH),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = palette.accent.copy(alpha = 0.55f),
+                            topLeft = Offset(pBadgeX, badgeY),
+                            size = Size(pBadgeW, badgeH),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                            style = Stroke(1f)
+                        )
+                        drawText(pm, topLeft = Offset(pBadgeX + padH * 0.8f, badgeY + padV))
+                        oscBadgeBounds[osc.config.id] = (badgeX + badgeW + 2.dp.toPx()) to (pBadgeX + pBadgeW + 4.dp.toPx())
+                    } else {
+                        oscBadgeBounds[osc.config.id] = (badgeX + badgeW + 4.dp.toPx()) to (badgeX + badgeW + 4.dp.toPx())
+                    }
                 }
 
                 // Right-axis scale values for oscillator pane
@@ -1559,7 +2039,7 @@ fun ChartCanvas(
 
             // 10. Bottom Time Axis
             val timeTop = totalH - timeH
-            drawLine(palette.line, Offset(0f, timeTop), Offset(size.width, timeTop), strokeWidth = 1.2f)
+            drawLine(paneDividerCol, Offset(0f, timeTop), Offset(size.width, timeTop), strokeWidth = max(1.8f, 1.dp.toPx()))
             clipRect(left = 0f, top = timeTop, right = plotW, bottom = totalH) {
                 val stepBars = max(1, (visibleBars / (if (compactMode) 3f else 4f)).roundToInt())
                 var tb = ((loIdx / stepBars) * stepBars)
@@ -1646,35 +2126,117 @@ fun ChartCanvas(
             }
         }
 
-        // Selected drawing quick action bar (Delete / Done)
+        // Selected drawing draggable quick action bar (Drag / Settings / Lock / Delete / Close)
         val selectedDrawing = if (!settings.drawingsHidden) {
-            resolvedDrawings.firstOrNull { it.id == selectedDrawingId }
+            effectiveDrawings.firstOrNull { it.id == selectedDrawingId }
         } else null
         if (selectedDrawing != null) {
+            val isSelectionLocked = settings.drawingsLocked || selectedDrawing.locked
+            var pillW by remember { mutableFloatStateOf(with(density) { 210.dp.toPx() }) }
+            var pillH by remember { mutableFloatStateOf(with(density) { 34.dp.toPx() }) }
+            var pillOffX by remember { mutableFloatStateOf(-1f) }
+            var pillOffY by remember { mutableFloatStateOf(-1f) }
+            val pillMargin = with(density) { 6.dp.toPx() }
+            val maxPillX = (containerWidthPx - pillW - pillMargin).coerceAtLeast(pillMargin)
+            val maxPillY = (containerHeightPx - pillH - pillMargin).coerceAtLeast(pillMargin)
+
+            LaunchedEffect(containerWidthPx, containerHeightPx, pillW, pillH) {
+                if (containerWidthPx > 0f && containerHeightPx > 0f) {
+                    if (pillOffX < 0f || pillOffY < 0f) {
+                        pillOffX = ((containerWidthPx - pillW) * 0.5f).coerceIn(pillMargin, maxPillX)
+                        pillOffY = pillMargin
+                    } else {
+                        pillOffX = pillOffX.coerceIn(pillMargin, maxPillX)
+                        pillOffY = pillOffY.coerceIn(pillMargin, maxPillY)
+                    }
+                }
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
+                    .offset {
+                        val x = if (pillOffX >= 0f) pillOffX else ((containerWidthPx - pillW) * 0.5f).coerceAtLeast(pillMargin)
+                        val y = if (pillOffY >= 0f) pillOffY else pillMargin
+                        IntOffset(x.roundToInt(), y.roundToInt())
+                    }
+                    .onSizeChanged { sz ->
+                        pillW = sz.width.toFloat()
+                        pillH = sz.height.toFloat()
+                    }
                     .clip(RoundedCornerShape(999.dp))
-                    .background(YcCardElevated.copy(alpha = 0.95f))
-                    .border(1.dp, YcAccent.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-                    .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                    .background(YcCardElevated.copy(alpha = 0.96f))
+                    .border(
+                        1.dp,
+                        if (isSelectionLocked) YcAmber.copy(alpha = 0.75f) else YcAccent.copy(alpha = 0.75f),
+                        RoundedCornerShape(999.dp)
+                    )
+                    .pointerInput(maxPillX, maxPillY) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val curX = if (pillOffX >= 0f) pillOffX else ((containerWidthPx - pillW) * 0.5f).coerceAtLeast(pillMargin)
+                            val curY = if (pillOffY >= 0f) pillOffY else pillMargin
+                            pillOffX = (curX + dragAmount.x).coerceIn(pillMargin, maxPillX)
+                            pillOffY = (curY + dragAmount.y).coerceIn(pillMargin, maxPillY)
+                        }
+                    }
+                    .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                    .testTag("selected_drawing_bar")
             ) {
+                Icon(
+                    imageVector = Icons.Default.DragIndicator,
+                    contentDescription = "Drag tool bar",
+                    tint = YcMuted,
+                    modifier = Modifier.size(14.dp)
+                )
                 Text(
-                    text = "${selectedDrawing.tool.label} · drag dots or line",
+                    text = if (isSelectionLocked) {
+                        "${selectedDrawing.tool.label} · Locked"
+                    } else {
+                        selectedDrawing.tool.label
+                    },
                     color = YcInk,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (!settings.drawingsLocked) {
+                onOpenDrawingSettings?.let { openSettings ->
+                    IconButton(
+                        onClick = { openSettings(selectedDrawing) },
+                        modifier = Modifier.size(28.dp).testTag("selected_drawing_settings")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Tool settings and customization",
+                            tint = YcAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        if (settings.drawingsLocked) {
+                            onToggleDrawingsLocked?.invoke()
+                        } else {
+                            onDrawingUpdate(selectedDrawing.copy(locked = !selectedDrawing.locked))
+                        }
+                    },
+                    modifier = Modifier.size(28.dp).testTag("selected_drawing_lock_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (isSelectionLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                        contentDescription = if (isSelectionLocked) "Unlock drawing" else "Lock drawing",
+                        tint = if (isSelectionLocked) YcAmber else YcMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                if (!isSelectionLocked) {
                     IconButton(
                         onClick = {
                             onDrawingDelete(selectedDrawing.id)
                             selectedDrawingId = null
                         },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(28.dp).testTag("selected_drawing_delete")
                     ) {
                         Icon(
                             Icons.Default.DeleteOutline,
@@ -1686,7 +2248,7 @@ fun ChartCanvas(
                 }
                 IconButton(
                     onClick = { selectedDrawingId = null },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(28.dp).testTag("selected_drawing_close")
                 ) {
                     Icon(
                         Icons.Default.Close,
@@ -1724,7 +2286,41 @@ fun ChartCanvas(
             }
         }
 
-        if (showXhHint) {
+        if (showLockedHint) {
+            val selLockedOnly = selectedDrawing != null && selectedDrawing.locked && !settings.drawingsLocked
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 32.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.overlayTagBg)
+                    .border(1.dp, YcAmber.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                    .then(
+                        when {
+                            selLockedOnly -> Modifier.clickable {
+                                onDrawingUpdate(selectedDrawing!!.copy(locked = false))
+                                showLockedHint = false
+                            }
+                            onToggleDrawingsLocked != null -> Modifier.clickable {
+                                onToggleDrawingsLocked()
+                                showLockedHint = false
+                            }
+                            else -> Modifier
+                        }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Icon(Icons.Default.Lock, contentDescription = null, tint = YcAmber, modifier = Modifier.size(13.dp))
+                Text(
+                    text = if (selLockedOnly || onToggleDrawingsLocked != null) "Drawing locked · tap to Unlock" else "Drawings locked in Tools drawer",
+                    color = YcInk,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        } else if (showXhHint) {
             Text(
                 text = "Crosshair on · double-tap to turn off",
                 color = YcInk,
@@ -2190,12 +2786,32 @@ private fun findHitDrawing(
             DrawingTool.VLINE -> abs(xOf(pts[0].barIndex) - pos.x) <= bodyTol
             DrawingTool.CROSS_LINE -> abs(yOf(pts[0].price) - pos.y) <= bodyTol || abs(xOf(pts[0].barIndex) - pos.x) <= bodyTol
             DrawingTool.HRAY -> pos.x >= xOf(pts[0].barIndex) - bodyTol && abs(yOf(pts[0].price) - pos.y) <= bodyTol
-            DrawingTool.TRENDLINE, DrawingTool.TREND_ANGLE, DrawingTool.INFO_LINE, DrawingTool.ARROW, DrawingTool.CALLOUT -> {
+            DrawingTool.TRENDLINE, DrawingTool.TREND_ANGLE, DrawingTool.INFO_LINE, DrawingTool.ARROW -> {
                 if (pts.size < 2) false else distPointToSegment(
                     pos,
                     Offset(xOf(pts[0].barIndex), yOf(pts[0].price)),
                     Offset(xOf(pts[1].barIndex), yOf(pts[1].price))
                 ) <= bodyTol
+            }
+            DrawingTool.CALLOUT -> {
+                if (pts.size < 2) false else {
+                    val a = Offset(xOf(pts[0].barIndex), yOf(pts[0].price))
+                    val b = Offset(xOf(pts[1].barIndex), yOf(pts[1].price))
+                    val onStem = distPointToSegment(pos, a, b) <= bodyTol
+                    val inBox = pos.x in (b.x - bodyTol)..(b.x + 115f + bodyTol) &&
+                        pos.y in (b.y - 18f - bodyTol)..(b.y + 18f + bodyTol)
+                    onStem || inBox
+                }
+            }
+            DrawingTool.PRICE_LABEL -> {
+                val x = xOf(pts[0].barIndex); val y = yOf(pts[0].price)
+                pos.x in (x - bodyTol)..(x + 125f + bodyTol) &&
+                    pos.y in (y - 16f - bodyTol)..(y + 16f + bodyTol)
+            }
+            DrawingTool.FLAG_MARK -> {
+                val x = xOf(pts[0].barIndex); val y = yOf(pts[0].price)
+                pos.x in (x - bodyTol)..(x + 48f + bodyTol) &&
+                    pos.y in (y - 68f - bodyTol)..(y + bodyTol)
             }
             DrawingTool.RAY -> {
                 if (pts.size < 2) false else {
@@ -2219,13 +2835,31 @@ private fun findHitDrawing(
                 }
             }
             DrawingTool.RECTANGLE, DrawingTool.ELLIPSE, DrawingTool.GANN_BOX,
-            DrawingTool.PRICE_RANGE, DrawingTool.DATE_RANGE, DrawingTool.DATE_PRICE_RANGE, DrawingTool.MEASURE -> {
+            DrawingTool.DATE_PRICE_RANGE, DrawingTool.MEASURE -> {
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                     val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
                     val l = min(x1, x2) - bodyTol; val r = max(x1, x2) + bodyTol
                     val t = min(y1, y2) - bodyTol; val b = max(y1, y2) + bodyTol
                     pos.x in l..r && pos.y in t..b
+                }
+            }
+            DrawingTool.PRICE_RANGE -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
+                    val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
+                    val l = min(x1, x2) - bodyTol
+                    val r = max(max(x1, x2), min(x1, x2) + 70f) + bodyTol
+                    val t = min(y1, y2) - bodyTol; val b = max(y1, y2) + bodyTol
+                    pos.x in l..r && pos.y in t..b
+                }
+            }
+            DrawingTool.DATE_RANGE -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts[1].barIndex)
+                    val yMid = (yOf(pts[0].price) + yOf(pts[1].price)) * 0.5f
+                    val l = min(x1, x2) - bodyTol; val r = max(x1, x2) + bodyTol
+                    pos.x in l..r && pos.y in (yMid - 34f - bodyTol)..(yMid + 34f + bodyTol)
                 }
             }
             DrawingTool.LONG_POS, DrawingTool.SHORT_POS -> {
@@ -2250,11 +2884,113 @@ private fun findHitDrawing(
                     abs(hypot(pos.x - cx, pos.y - cy) - r) <= bodyTol || hypot(pos.x - cx, pos.y - cy) <= r
                 }
             }
+            DrawingTool.TRIANGLE -> {
+                if (pts.size < 2) false else {
+                    val p0 = Offset(xOf(pts[0].barIndex), yOf(pts[0].price))
+                    val p1 = Offset(xOf(pts[1].barIndex), yOf(pts[1].price))
+                    val hitEdge = distPointToSegment(pos, p0, p1) <= bodyTol
+                    if (pts.size >= 3) {
+                        val p2 = Offset(xOf(pts[2].barIndex), yOf(pts[2].price))
+                        hitEdge ||
+                            distPointToSegment(pos, p1, p2) <= bodyTol ||
+                            distPointToSegment(pos, p2, p0) <= bodyTol
+                    } else hitEdge
+                }
+            }
+            DrawingTool.PARALLEL -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
+                    val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
+                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    if (pts.size >= 3) {
+                        val dy = yOf(pts[2].price) - ((y1 + y2) / 2f)
+                        val oppHit = distPointToSegment(pos, Offset(x1, y1 + dy), Offset(x2, y2 + dy)) <= bodyTol
+                        val midHit = distPointToSegment(pos, Offset(x1, y1 + dy * 0.5f), Offset(x2, y2 + dy * 0.5f)) <= bodyTol
+                        baseHit || oppHit || midHit
+                    } else baseHit
+                }
+            }
+            DrawingTool.FLAT_CHANNEL -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
+                    val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
+                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    if (pts.size >= 3) {
+                        val y3 = yOf(pts[2].price)
+                        baseHit || distPointToSegment(pos, Offset(x1, y3), Offset(x2, y3)) <= bodyTol
+                    } else baseHit
+                }
+            }
+            DrawingTool.DISJOINT_CHANNEL -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
+                    val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
+                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    if (pts.size >= 3) {
+                        val y3 = yOf(pts[2].price)
+                        val oppY2 = y3 - (y2 - y1)
+                        baseHit || distPointToSegment(pos, Offset(x1, y3), Offset(x2, oppY2)) <= bodyTol
+                    } else baseHit
+                }
+            }
+            DrawingTool.FIB_CHANNEL -> {
+                if (pts.size < 2) false else {
+                    val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
+                    val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
+                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    if (pts.size >= 3) {
+                        val baseDy = yOf(pts[2].price) - ((y1 + y2) / 2f)
+                        baseHit || listOf(0.382f, 0.618f, 1.0f, 1.618f).any { r ->
+                            val dy = baseDy * r
+                            distPointToSegment(pos, Offset(x1, y1 + dy), Offset(x2, y2 + dy)) <= bodyTol
+                        }
+                    } else baseHit
+                }
+            }
+            DrawingTool.PITCHFORK, DrawingTool.SCHIFF_PITCHFORK -> {
+                if (pts.size < 2) false else {
+                    val x0 = xOf(pts[0].barIndex); val y0 = yOf(pts[0].price)
+                    val x1 = xOf(pts[1].barIndex); val y1 = yOf(pts[1].price)
+                    if (pts.size >= 3) {
+                        val x2 = xOf(pts[2].barIndex); val y2 = yOf(pts[2].price)
+                        val oy = if (d.tool == DrawingTool.SCHIFF_PITCHFORK) (y0 + y1) * 0.5f else y0
+                        val midX = (x1 + x2) * 0.5f; val midY = (y1 + y2) * 0.5f
+                        val dx = midX - x0; val dy = midY - oy
+                        val scale = if (abs(dx) > 0.5f || abs(dy) > 0.5f) 2400f / hypot(dx, dy) else 1f
+                        distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol ||
+                            distPointToSegment(pos, Offset(x0, oy), Offset(x0 + dx * scale, oy + dy * scale)) <= bodyTol ||
+                            distPointToSegment(pos, Offset(x1, y1), Offset(x1 + dx * scale, y1 + dy * scale)) <= bodyTol ||
+                            distPointToSegment(pos, Offset(x2, y2), Offset(x2 + dx * scale, y2 + dy * scale)) <= bodyTol
+                    } else {
+                        distPointToSegment(pos, Offset(x0, y0), Offset(x1, y1)) <= bodyTol
+                    }
+                }
+            }
+            DrawingTool.GANN_FAN -> {
+                if (pts.size < 2) false else {
+                    val ox = xOf(pts[0].barIndex); val oy = yOf(pts[0].price)
+                    val dx = xOf(pts[1].barIndex) - ox; val dy = yOf(pts[1].price) - oy
+                    listOf(0.25f, 0.5f, 1f, 2f, 4f).any { s ->
+                        val sx = dx; val sy = dy * s
+                        val mag = hypot(sx, sy)
+                        if (mag > 0.5f) {
+                            val sc = 2400f / mag
+                            distPointToSegment(pos, Offset(ox, oy), Offset(ox + sx * sc, oy + sy * sc)) <= bodyTol
+                        } else false
+                    }
+                }
+            }
             DrawingTool.FIB_RET, DrawingTool.FIB_EXT -> {
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts.last().barIndex)
-                    val l = min(x1, x2) - bodyTol; val r = max(max(x1, x2), l + 110f) + bodyTol
-                    val ys = pts.map { yOf(it.price) }
+                    val l = min(x1, x2) - bodyTol; val r = max(max(x1, x2), min(x1, x2) + 110f) + bodyTol
+                    val ys = pts.map { yOf(it.price) }.toMutableList()
+                    if (d.tool == DrawingTool.FIB_EXT) {
+                        val baseDiff = pts[1].price - pts[0].price
+                        val anchor = if (pts.size >= 3) pts[2].price else pts[1].price
+                        ys.add(yOf(anchor))
+                        ys.add(yOf(anchor + baseDiff * 2.0))
+                    }
                     val t = ys.min() - bodyTol; val b = ys.max() + bodyTol
                     pos.x in l..r && pos.y in t..b
                 }
@@ -2271,15 +3007,22 @@ private fun findHitDrawing(
             }
             else -> {
                 if (pts.size == 1) {
-                    hypot(pos.x - xOf(pts[0].barIndex), pos.y - yOf(pts[0].price)) <= bodyTol * 1.4f
+                    hypot(pos.x - xOf(pts[0].barIndex), pos.y - yOf(pts[0].price)) <= bodyTol * 1.5f
                 } else {
-                    (0 until pts.lastIndex).any { idx ->
+                    val segHit = (0 until pts.lastIndex).any { idx ->
                         distPointToSegment(
                             pos,
                             Offset(xOf(pts[idx].barIndex), yOf(pts[idx].price)),
                             Offset(xOf(pts[idx + 1].barIndex), yOf(pts[idx + 1].price))
                         ) <= bodyTol
                     }
+                    val hsNeckHit = d.tool == DrawingTool.HEAD_SHOULDERS && pts.size >= 4 &&
+                        distPointToSegment(
+                            pos,
+                            Offset(xOf(pts[1].barIndex), yOf(pts[1].price)),
+                            Offset(xOf(pts[3].barIndex), yOf(pts[3].price))
+                        ) <= bodyTol
+                    segHit || hsNeckHit
                 }
             }
         }
@@ -2321,16 +3064,40 @@ private fun DrawScope.drawChartDrawings(
         val col = Color(d.colorHex)
         val pts = d.points
         val isSelected = d.id == selectedDrawingId
+        val fillA = d.fillAlpha.coerceIn(0f, 0.7f)
+        val dashEffect = when (d.lineStyle) {
+            DrawingLineStyle.SOLID -> null
+            DrawingLineStyle.DASHED -> PathEffect.dashPathEffect(floatArrayOf(d.strokeWidth * 4.5f + 8f, d.strokeWidth * 2.5f + 5f))
+            DrawingLineStyle.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(d.strokeWidth.coerceAtLeast(2f), d.strokeWidth * 2.5f + 4f))
+        }
         if (pts.isEmpty()) continue
         if (!d.tool.isFreehand) {
             pts.forEach { p ->
                 val center = Offset(xOf(p.barIndex), yOf(p.price))
                 if (isSelected) {
-                    drawCircle(palette.bg, radius = 7.dp.toPx(), center = center)
-                    drawCircle(palette.accent, radius = 7.dp.toPx(), center = center, style = Stroke(2.2f))
-                    drawCircle(col, radius = 3.8.dp.toPx(), center = center)
+                    drawCircle(palette.bg, radius = 8.5.dp.toPx(), center = center)
+                    drawCircle(palette.accent, radius = 8.5.dp.toPx(), center = center, style = Stroke(2.4f))
+                    drawCircle(col, radius = 4.4.dp.toPx(), center = center)
                 } else {
-                    drawCircle(col, radius = 3.4.dp.toPx(), center = center)
+                    drawCircle(palette.bg.copy(alpha = 0.85f), radius = 4.6.dp.toPx(), center = center)
+                    drawCircle(col, radius = 3.6.dp.toPx(), center = center)
+                }
+            }
+            if (isSelected && d.tool == DrawingTool.HLINE) {
+                val hy = yOf(pts[0].price)
+                if (hy in 0f..mainH) {
+                    val midCenter = Offset(plotW * 0.5f, hy)
+                    drawCircle(palette.bg, radius = 7.5.dp.toPx(), center = midCenter)
+                    drawCircle(palette.accent, radius = 7.5.dp.toPx(), center = midCenter, style = Stroke(2.2f))
+                    drawCircle(col, radius = 3.8.dp.toPx(), center = midCenter)
+                }
+            } else if (isSelected && d.tool == DrawingTool.VLINE) {
+                val vx = xOf(pts[0].barIndex)
+                if (vx in 0f..plotW) {
+                    val midCenter = Offset(vx, mainH * 0.5f)
+                    drawCircle(palette.bg, radius = 7.5.dp.toPx(), center = midCenter)
+                    drawCircle(palette.accent, radius = 7.5.dp.toPx(), center = midCenter, style = Stroke(2.2f))
+                    drawCircle(col, radius = 3.8.dp.toPx(), center = midCenter)
                 }
             }
         }
@@ -2338,48 +3105,52 @@ private fun DrawScope.drawChartDrawings(
         when (d.tool) {
             DrawingTool.HLINE -> {
                 val y = yOf(pts[0].price)
-                if (y in 0f..mainH) drawLine(col, Offset(0f, y), Offset(plotW, y), strokeWidth = d.strokeWidth)
+                if (y in 0f..mainH) drawLine(col, Offset(0f, y), Offset(plotW, y), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.VLINE -> {
                 val x = xOf(pts[0].barIndex)
-                if (x in 0f..plotW) drawLine(col, Offset(x, 0f), Offset(x, mainH), strokeWidth = d.strokeWidth)
+                if (x in 0f..plotW) drawLine(col, Offset(x, 0f), Offset(x, mainH), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.CROSS_LINE -> {
                 val x = xOf(pts[0].barIndex)
                 val y = yOf(pts[0].price)
-                if (y in 0f..mainH) drawLine(col, Offset(0f, y), Offset(plotW, y), strokeWidth = d.strokeWidth)
-                if (x in 0f..plotW) drawLine(col, Offset(x, 0f), Offset(x, mainH), strokeWidth = d.strokeWidth)
+                if (y in 0f..mainH) drawLine(col, Offset(0f, y), Offset(plotW, y), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                if (x in 0f..plotW) drawLine(col, Offset(x, 0f), Offset(x, mainH), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.HRAY -> {
                 val x = xOf(pts[0].barIndex)
                 val y = yOf(pts[0].price)
-                if (y in 0f..mainH) drawLine(col, Offset(x, y), Offset(plotW, y), strokeWidth = d.strokeWidth)
+                if (y in 0f..mainH) drawLine(col, Offset(x, y), Offset(plotW, y), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.TRENDLINE -> if (pts.size >= 2) {
-                drawLine(col, Offset(xOf(pts[0].barIndex), yOf(pts[0].price)), Offset(xOf(pts[1].barIndex), yOf(pts[1].price)), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(xOf(pts[0].barIndex), yOf(pts[0].price)), Offset(xOf(pts[1].barIndex), yOf(pts[1].price)), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.TREND_ANGLE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 drawLine(col.copy(alpha = 0.5f), Offset(x1, y1), Offset(x2, y1), strokeWidth = 1.1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)))
-                val deg = Math.toDegrees(atan2((y1 - y2).toDouble(), (x2 - x1).toDouble()))
-                drawSmallTag("${"%.1f".format(deg)}°", (x1 + x2) * 0.5f - 18f, y1 - 24f, col)
+                if (d.showLabels) {
+                    val deg = Math.toDegrees(atan2((y1 - y2).toDouble(), (x2 - x1).toDouble()))
+                    drawSmallTag("${"%.1f".format(deg)}°", (x1 + x2) * 0.5f - 18f, y1 - 24f, col)
+                }
             }
             DrawingTool.INFO_LINE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
-                val diff = pts[1].price - pts[0].price
-                val pct = if (pts[0].price != 0.0) (diff / pts[0].price) * 100.0 else 0.0
-                val bars = abs((pts[1].barIndex - pts[0].barIndex).roundToInt())
-                val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%) · ${bars}b"
-                drawSmallTag(lbl, (x1 + x2) * 0.5f - 40f, (y1 + y2) * 0.5f - 24f, col)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                if (d.showLabels) {
+                    val diff = pts[1].price - pts[0].price
+                    val pct = if (pts[0].price != 0.0) (diff / pts[0].price) * 100.0 else 0.0
+                    val bars = abs((pts[1].barIndex - pts[0].barIndex).roundToInt())
+                    val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%) · ${bars}b"
+                    drawSmallTag(lbl, (x1 + x2) * 0.5f - 40f, (y1 + y2) * 0.5f - 24f, col)
+                }
             }
             DrawingTool.ARROW -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 val angle = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
                 val headLen = 12.dp.toPx()
                 val a1 = angle + Math.toRadians(150.0)
@@ -2400,7 +3171,7 @@ private fun DrawScope.drawChartDrawings(
                     lineTo(cx - s * 0.7f, cy)
                     close()
                 }
-                drawPath(p, palette.pos)
+                drawPath(p, if (d.colorHex != 0xFF089981L) col else palette.pos)
             }
             DrawingTool.ARROW_DOWN -> {
                 val cx = xOf(pts[0].barIndex); val cy = yOf(pts[0].price)
@@ -2415,7 +3186,7 @@ private fun DrawScope.drawChartDrawings(
                     lineTo(cx - s * 0.7f, cy)
                     close()
                 }
-                drawPath(p, palette.neg)
+                drawPath(p, if (d.colorHex != 0xFFF23645L) col else palette.neg)
             }
             DrawingTool.RAY -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
@@ -2423,7 +3194,7 @@ private fun DrawScope.drawChartDrawings(
                 val dx = x2 - x1; val dy = y2 - y1
                 if (abs(dx) > 0.5f || abs(dy) > 0.5f) {
                     val scale = 3000f / hypot(dx, dy)
-                    drawLine(col, Offset(x1, y1), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth)
+                    drawLine(col, Offset(x1, y1), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 }
             }
             DrawingTool.EXTENDED -> if (pts.size >= 2) {
@@ -2432,7 +3203,7 @@ private fun DrawScope.drawChartDrawings(
                 val dx = x2 - x1; val dy = y2 - y1
                 if (abs(dx) > 0.5f || abs(dy) > 0.5f) {
                     val scale = 3000f / hypot(dx, dy)
-                    drawLine(col, Offset(x1 - dx * scale, y1 - dy * scale), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth)
+                    drawLine(col, Offset(x1 - dx * scale, y1 - dy * scale), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 }
             }
             DrawingTool.RECTANGLE -> if (pts.size >= 2) {
@@ -2440,23 +3211,23 @@ private fun DrawScope.drawChartDrawings(
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
                 val tl = Offset(min(x1, x2), min(y1, y2))
                 val sz = Size(abs(x2 - x1), abs(y2 - y1))
-                drawRect(col.copy(alpha = 0.14f), tl, sz)
-                drawRect(col, tl, sz, style = Stroke(d.strokeWidth))
+                if (fillA > 0.005f) drawRect(col.copy(alpha = fillA), tl, sz)
+                drawRect(col, tl, sz, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
             }
             DrawingTool.CIRCLE -> if (pts.size >= 2) {
                 val cx = xOf(pts[0].barIndex); val cy = yOf(pts[0].price)
                 val rx = xOf(pts[1].barIndex); val ry = yOf(pts[1].price)
                 val r = hypot(rx - cx, ry - cy)
-                drawCircle(col.copy(alpha = 0.12f), radius = r, center = Offset(cx, cy))
-                drawCircle(col, radius = r, center = Offset(cx, cy), style = Stroke(d.strokeWidth))
+                if (fillA > 0.005f) drawCircle(col.copy(alpha = fillA), radius = r, center = Offset(cx, cy))
+                drawCircle(col, radius = r, center = Offset(cx, cy), style = Stroke(d.strokeWidth, pathEffect = dashEffect))
             }
             DrawingTool.ELLIPSE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
                 val tl = Offset(min(x1, x2), min(y1, y2))
                 val sz = Size(abs(x2 - x1).coerceAtLeast(8f), abs(y2 - y1).coerceAtLeast(8f))
-                drawOval(col.copy(alpha = 0.14f), tl, sz)
-                drawOval(col, tl, sz, style = Stroke(d.strokeWidth))
+                if (fillA > 0.005f) drawOval(col.copy(alpha = fillA), tl, sz)
+                drawOval(col, tl, sz, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
             }
             DrawingTool.TRIANGLE -> if (pts.size >= 2) {
                 val path = Path().apply {
@@ -2467,8 +3238,8 @@ private fun DrawScope.drawChartDrawings(
                         close()
                     }
                 }
-                if (pts.size >= 3) drawPath(path, col.copy(alpha = 0.14f))
-                drawPath(path, col, style = Stroke(d.strokeWidth))
+                if (pts.size >= 3 && fillA > 0.005f) drawPath(path, col.copy(alpha = fillA))
+                drawPath(path, col, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
             }
             DrawingTool.BRUSH, DrawingTool.HIGHLIGHTER -> if (pts.size >= 2) {
                 val p = Path().apply {
@@ -2478,8 +3249,8 @@ private fun DrawScope.drawChartDrawings(
                 val isHi = d.tool == DrawingTool.HIGHLIGHTER
                 drawPath(
                     path = p,
-                    color = if (isHi) col.copy(alpha = 0.34f) else col,
-                    style = Stroke(width = if (isHi) 14.dp.toPx() else d.strokeWidth * 1.4f, cap = StrokeCap.Round)
+                    color = if (isHi) col.copy(alpha = (d.fillAlpha * 2.4f).coerceIn(0.15f, 0.7f)) else col,
+                    style = Stroke(width = if (isHi) 14.dp.toPx() else d.strokeWidth * 1.4f, cap = StrokeCap.Round, pathEffect = dashEffect)
                 )
             }
             DrawingTool.POLYLINE -> if (pts.size >= 2) {
@@ -2487,7 +3258,7 @@ private fun DrawScope.drawChartDrawings(
                     moveTo(xOf(pts[0].barIndex), yOf(pts[0].price))
                     for (i in 1 until pts.size) lineTo(xOf(pts[i].barIndex), yOf(pts[i].price))
                 }
-                drawPath(p, col, style = Stroke(d.strokeWidth, cap = StrokeCap.Round))
+                drawPath(p, col, style = Stroke(d.strokeWidth, cap = StrokeCap.Round, pathEffect = dashEffect))
             }
             DrawingTool.CURVE, DrawingTool.ARC -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
@@ -2498,46 +3269,52 @@ private fun DrawScope.drawChartDrawings(
                         moveTo(x1, y1)
                         quadraticTo(cx, cy, x2, y2)
                     }
-                    drawPath(path, col, style = Stroke(d.strokeWidth, cap = StrokeCap.Round))
+                    drawPath(path, col, style = Stroke(d.strokeWidth, cap = StrokeCap.Round, pathEffect = dashEffect))
                 } else {
-                    drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                    drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 }
             }
             DrawingTool.PARALLEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val dy = yOf(pts[2].price) - ((y1 + y2) / 2f)
-                    drawLine(col, Offset(x1, y1 + dy), Offset(x2, y2 + dy), strokeWidth = d.strokeWidth)
+                    drawLine(col, Offset(x1, y1 + dy), Offset(x2, y2 + dy), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                     drawLine(col.copy(alpha = 0.65f), Offset(x1, y1 + dy * 0.5f), Offset(x2, y2 + dy * 0.5f), strokeWidth = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)))
-                    val fill = Path().apply {
-                        moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, y2 + dy); lineTo(x1, y1 + dy); close()
+                    if (fillA > 0.005f) {
+                        val fill = Path().apply {
+                            moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, y2 + dy); lineTo(x1, y1 + dy); close()
+                        }
+                        drawPath(fill, col.copy(alpha = fillA))
                     }
-                    drawPath(fill, col.copy(alpha = 0.12f))
                 }
             }
             DrawingTool.FLAT_CHANNEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val y3 = yOf(pts[2].price)
-                    drawLine(col, Offset(x1, y3), Offset(x2, y3), strokeWidth = d.strokeWidth)
-                    val fill = Path().apply { moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, y3); lineTo(x1, y3); close() }
-                    drawPath(fill, col.copy(alpha = 0.12f))
+                    drawLine(col, Offset(x1, y3), Offset(x2, y3), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    if (fillA > 0.005f) {
+                        val fill = Path().apply { moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, y3); lineTo(x1, y3); close() }
+                        drawPath(fill, col.copy(alpha = fillA))
+                    }
                 }
             }
             DrawingTool.DISJOINT_CHANNEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val y3 = yOf(pts[2].price)
                     val oppY2 = y3 - (y2 - y1)
-                    drawLine(col, Offset(x1, y3), Offset(x2, oppY2), strokeWidth = d.strokeWidth)
-                    val fill = Path().apply { moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, oppY2); lineTo(x1, y3); close() }
-                    drawPath(fill, col.copy(alpha = 0.12f))
+                    drawLine(col, Offset(x1, y3), Offset(x2, oppY2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    if (fillA > 0.005f) {
+                        val fill = Path().apply { moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, oppY2); lineTo(x1, y3); close() }
+                        drawPath(fill, col.copy(alpha = fillA))
+                    }
                 }
             }
             DrawingTool.PITCHFORK, DrawingTool.SCHIFF_PITCHFORK -> if (pts.size >= 2) {
@@ -2545,19 +3322,17 @@ private fun DrawScope.drawChartDrawings(
                 val x1 = xOf(pts[1].barIndex); val y1 = yOf(pts[1].price)
                 if (pts.size >= 3) {
                     val x2 = xOf(pts[2].barIndex); val y2 = yOf(pts[2].price)
-                    val ox = if (d.tool == DrawingTool.SCHIFF_PITCHFORK) x0raw else x0raw
+                    val ox = x0raw
                     val oy = if (d.tool == DrawingTool.SCHIFF_PITCHFORK) (y0raw + y1) * 0.5f else y0raw
                     val midX = (x1 + x2) * 0.5f; val midY = (y1 + y2) * 0.5f
                     val dx = midX - ox; val dy = midY - oy
                     val scale = if (abs(dx) > 0.5f || abs(dy) > 0.5f) 2400f / hypot(dx, dy) else 1f
                     drawLine(col.copy(alpha = 0.7f), Offset(x1, y1), Offset(x2, y2), strokeWidth = 1.2f)
-                    // Median line
-                    drawLine(col, Offset(ox, oy), Offset(ox + dx * scale, oy + dy * scale), strokeWidth = d.strokeWidth)
-                    // Upper & lower tines
-                    drawLine(col, Offset(x1, y1), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth)
-                    drawLine(col, Offset(x2, y2), Offset(x2 + dx * scale, y2 + dy * scale), strokeWidth = d.strokeWidth)
+                    drawLine(col, Offset(ox, oy), Offset(ox + dx * scale, oy + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    drawLine(col, Offset(x1, y1), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    drawLine(col, Offset(x2, y2), Offset(x2 + dx * scale, y2 + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 } else {
-                    drawLine(col, Offset(x0raw, y0raw), Offset(x1, y1), strokeWidth = d.strokeWidth)
+                    drawLine(col, Offset(x0raw, y0raw), Offset(x1, y1), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 }
             }
             DrawingTool.FIB_RET -> if (pts.size >= 2) {
@@ -2570,14 +3345,16 @@ private fun DrawScope.drawChartDrawings(
                     val fp = pEnd + (pStart - pEnd) * ratio
                     val fy = yOf(fp)
                     val fc = Color(fibColors[idx])
-                    if (idx > 0) {
+                    if (idx > 0 && fillA > 0.005f) {
                         val prevFy = yOf(pEnd + (pStart - pEnd) * fibs[idx - 1])
-                        drawRect(fc.copy(alpha = 0.06f), Offset(left, min(fy, prevFy)), Size(right - left, abs(fy - prevFy)))
+                        drawRect(fc.copy(alpha = fillA * 0.45f), Offset(left, min(fy, prevFy)), Size(right - left, abs(fy - prevFy)))
                     }
-                    drawLine(fc, Offset(left, fy), Offset(right, fy), strokeWidth = 1.4f)
-                    val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
-                    val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
-                    drawText(m, topLeft = Offset(left + 4f, fy - m.size.height - 2f))
+                    drawLine(fc, Offset(left, fy), Offset(right, fy), strokeWidth = (d.strokeWidth * 0.7f).coerceAtLeast(1.2f), pathEffect = dashEffect)
+                    if (d.showLabels) {
+                        val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
+                        val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
+                        drawText(m, topLeft = Offset(left + 4f, fy - m.size.height - 2f))
+                    }
                 }
             }
             DrawingTool.FIB_EXT -> if (pts.size >= 2) {
@@ -2591,21 +3368,23 @@ private fun DrawScope.drawChartDrawings(
                     val fp = anchor + baseDiff * ratio
                     val fy = yOf(fp)
                     val fc = Color(extColors[idx])
-                    drawLine(fc, Offset(xLeft, fy), Offset(xRight, fy), strokeWidth = 1.4f)
-                    val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
-                    val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
-                    drawText(m, topLeft = Offset(xLeft + 4f, fy - m.size.height - 2f))
+                    drawLine(fc, Offset(xLeft, fy), Offset(xRight, fy), strokeWidth = (d.strokeWidth * 0.7f).coerceAtLeast(1.2f), pathEffect = dashEffect)
+                    if (d.showLabels) {
+                        val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
+                        val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
+                        drawText(m, topLeft = Offset(xLeft + 4f, fy - m.size.height - 2f))
+                    }
                 }
             }
             DrawingTool.FIB_CHANNEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth)
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val baseDy = yOf(pts[2].price) - ((y1 + y2) / 2f)
                     listOf(0.382f, 0.618f, 1.0f, 1.618f).forEach { r ->
                         val dy = baseDy * r
-                        drawLine(col.copy(alpha = 0.78f), Offset(x1, y1 + dy), Offset(x2, y2 + dy), strokeWidth = 1.2f)
+                        drawLine(col.copy(alpha = 0.78f), Offset(x1, y1 + dy), Offset(x2, y2 + dy), strokeWidth = 1.2f, pathEffect = dashEffect)
                     }
                 }
             }
@@ -2615,9 +3394,11 @@ private fun DrawScope.drawChartDrawings(
                 listOf(0, 1, 2, 3, 5, 8, 13, 21, 34).forEach { f ->
                     val bx = xOf(pts[0].barIndex + dir * unitBars * f)
                     if (bx in 0f..plotW) {
-                        drawLine(col.copy(alpha = 0.75f), Offset(bx, 0f), Offset(bx, mainH), strokeWidth = 1.2f)
-                        val m = textMeasurer.measure(f.toString(), TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = col))
-                        drawText(m, topLeft = Offset(bx + 3f, 6f))
+                        drawLine(col.copy(alpha = 0.75f), Offset(bx, 0f), Offset(bx, mainH), strokeWidth = 1.2f, pathEffect = dashEffect)
+                        if (d.showLabels) {
+                            val m = textMeasurer.measure(f.toString(), TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = col))
+                            drawText(m, topLeft = Offset(bx + 3f, 6f))
+                        }
                     }
                 }
             }
@@ -2626,8 +3407,8 @@ private fun DrawScope.drawChartDrawings(
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
                 val l = min(x1, x2); val r = max(x1, x2)
                 val t = min(y1, y2); val b = max(y1, y2)
-                drawRect(col.copy(alpha = 0.08f), Offset(l, t), Size(r - l, b - t))
-                drawRect(col, Offset(l, t), Size(r - l, b - t), style = Stroke(1.5f))
+                if (fillA > 0.005f) drawRect(col.copy(alpha = fillA * 0.6f), Offset(l, t), Size(r - l, b - t))
+                drawRect(col, Offset(l, t), Size(r - l, b - t), style = Stroke(d.strokeWidth, pathEffect = dashEffect))
                 listOf(0.25f, 0.5f, 0.75f).forEach { f ->
                     val gx = l + (r - l) * f
                     val gy = t + (b - t) * f
@@ -2646,7 +3427,7 @@ private fun DrawScope.drawChartDrawings(
                     val mag = hypot(sx, sy)
                     if (mag > 0.5f) {
                         val sc = 2400f / mag
-                        drawLine(col.copy(alpha = if (s == 1f) 1f else 0.7f), Offset(ox, oy), Offset(ox + sx * sc, oy + sy * sc), if (s == 1f) 2f else 1.2f)
+                        drawLine(col.copy(alpha = if (s == 1f) 1f else 0.7f), Offset(ox, oy), Offset(ox + sx * sc, oy + sy * sc), if (s == 1f) d.strokeWidth else 1.2f, pathEffect = dashEffect)
                     }
                 }
             }
@@ -2660,15 +3441,15 @@ private fun DrawScope.drawChartDrawings(
                     moveTo(xOf(pts[0].barIndex), yOf(pts[0].price))
                     for (i in 1 until pts.size) lineTo(xOf(pts[i].barIndex), yOf(pts[i].price))
                 }
-                drawPath(p, col, style = Stroke(d.strokeWidth))
-                if (d.tool == DrawingTool.XABCD && pts.size >= 3) {
+                drawPath(p, col, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
+                if (d.tool == DrawingTool.XABCD && pts.size >= 3 && fillA > 0.005f) {
                     val tri1 = Path().apply {
                         moveTo(xOf(pts[0].barIndex), yOf(pts[0].price))
                         lineTo(xOf(pts[1].barIndex), yOf(pts[1].price))
                         lineTo(xOf(pts[2].barIndex), yOf(pts[2].price))
                         close()
                     }
-                    drawPath(tri1, col.copy(alpha = 0.14f))
+                    drawPath(tri1, col.copy(alpha = fillA))
                     if (pts.size >= 5) {
                         val tri2 = Path().apply {
                             moveTo(xOf(pts[2].barIndex), yOf(pts[2].price))
@@ -2676,14 +3457,16 @@ private fun DrawScope.drawChartDrawings(
                             lineTo(xOf(pts[4].barIndex), yOf(pts[4].price))
                             close()
                         }
-                        drawPath(tri2, col.copy(alpha = 0.14f))
+                        drawPath(tri2, col.copy(alpha = fillA))
                     }
                 }
                 if (d.tool == DrawingTool.HEAD_SHOULDERS && pts.size >= 4) {
                     drawLine(col.copy(alpha = 0.85f), Offset(xOf(pts[1].barIndex), yOf(pts[1].price)), Offset(xOf(pts[3].barIndex), yOf(pts[3].price)), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
                 }
-                pts.forEachIndexed { i, pt ->
-                    drawSmallTag(labels.getOrElse(i) { i.toString() }, xOf(pt.barIndex) - 10f, yOf(pt.price) - 22f, col)
+                if (d.showLabels) {
+                    pts.forEachIndexed { i, pt ->
+                        drawSmallTag(labels.getOrElse(i) { i.toString() }, xOf(pt.barIndex) - 10f, yOf(pt.price) - 22f, col)
+                    }
                 }
             }
             DrawingTool.ELLIOTT_IMPULSE, DrawingTool.ELLIOTT_CORRECTION -> {
@@ -2693,10 +3476,12 @@ private fun DrawScope.drawChartDrawings(
                         moveTo(xOf(pts[0].barIndex), yOf(pts[0].price))
                         for (i in 1 until pts.size) lineTo(xOf(pts[i].barIndex), yOf(pts[i].price))
                     }
-                    drawPath(p, col, style = Stroke(d.strokeWidth))
+                    drawPath(p, col, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
                 }
-                pts.forEachIndexed { i, pt ->
-                    drawSmallTag(labels.getOrElse(i) { "($i)" }, xOf(pt.barIndex) - 10f, yOf(pt.price) - 22f, col)
+                if (d.showLabels) {
+                    pts.forEachIndexed { i, pt ->
+                        drawSmallTag(labels.getOrElse(i) { "($i)" }, xOf(pt.barIndex) - 10f, yOf(pt.price) - 22f, col)
+                    }
                 }
             }
             DrawingTool.LONG_POS, DrawingTool.SHORT_POS -> if (pts.size >= 2) {
@@ -2708,15 +3493,18 @@ private fun DrawScope.drawChartDrawings(
                 val xLeft = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex))
                 val xRight = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), xLeft + 120f)
                 val yEntry = yOf(entry); val yTarget = yOf(target); val yStop = yOf(stop)
+                val posAlpha = (fillA * 1.5f).coerceIn(0.05f, 0.55f)
                 val profitTop = min(yEntry, yTarget); val profitH = abs(yTarget - yEntry)
-                drawRect(palette.pos.copy(alpha = 0.22f), Offset(xLeft, profitTop), Size(xRight - xLeft, profitH))
-                drawRect(palette.pos, Offset(xLeft, profitTop), Size(xRight - xLeft, profitH), style = Stroke(1.2f))
+                drawRect(palette.pos.copy(alpha = posAlpha), Offset(xLeft, profitTop), Size(xRight - xLeft, profitH))
+                drawRect(palette.pos, Offset(xLeft, profitTop), Size(xRight - xLeft, profitH), style = Stroke(1.2f, pathEffect = dashEffect))
                 val stopTop = min(yEntry, yStop); val stopH = abs(yStop - yEntry)
-                drawRect(palette.neg.copy(alpha = 0.22f), Offset(xLeft, stopTop), Size(xRight - xLeft, stopH))
-                drawRect(palette.neg, Offset(xLeft, stopTop), Size(xRight - xLeft, stopH), style = Stroke(1.2f))
-                drawLine(palette.ink, Offset(xLeft, yEntry), Offset(xRight, yEntry), strokeWidth = 1.6f)
-                val rr = reward / max(1e-9, abs(entry - stop))
-                drawSmallTag("${if (isLong) "LONG" else "SHORT"} · R:R ${"%.1f".format(rr)}", xLeft + 4f, yEntry - 20f, if (isLong) palette.pos else palette.neg)
+                drawRect(palette.neg.copy(alpha = posAlpha), Offset(xLeft, stopTop), Size(xRight - xLeft, stopH))
+                drawRect(palette.neg, Offset(xLeft, stopTop), Size(xRight - xLeft, stopH), style = Stroke(1.2f, pathEffect = dashEffect))
+                drawLine(palette.ink, Offset(xLeft, yEntry), Offset(xRight, yEntry), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                if (d.showLabels) {
+                    val rr = reward / max(1e-9, abs(entry - stop))
+                    drawSmallTag("${if (isLong) "LONG" else "SHORT"} · R:R ${"%.1f".format(rr)}", xLeft + 4f, yEntry - 20f, if (isLong) palette.pos else palette.neg)
+                }
             }
             DrawingTool.PRICE_RANGE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
@@ -2726,20 +3514,24 @@ private fun DrawScope.drawChartDrawings(
                 val diff = pts[1].price - pts[0].price
                 val pct = if (pts[0].price != 0.0) (diff / pts[0].price) * 100.0 else 0.0
                 val mc = if (diff >= 0) palette.pos else palette.neg
-                drawRect(mc.copy(alpha = 0.16f), Offset(left, top), Size(right - left, h))
-                drawLine(mc, Offset(left, y1), Offset(right, y1), strokeWidth = 1.5f)
-                drawLine(mc, Offset(left, y2), Offset(right, y2), strokeWidth = 1.5f)
-                val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%)"
-                drawSmallTag(lbl, left + 4f, top + 4f, mc, mc.copy(alpha = 0.9f), Color.White)
+                if (fillA > 0.005f) drawRect(mc.copy(alpha = fillA), Offset(left, top), Size(right - left, h))
+                drawLine(mc, Offset(left, y1), Offset(right, y1), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                drawLine(mc, Offset(left, y2), Offset(right, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                if (d.showLabels) {
+                    val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%)"
+                    drawSmallTag(lbl, left + 4f, top + 4f, mc, mc.copy(alpha = 0.9f), Color.White)
+                }
             }
             DrawingTool.DATE_RANGE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts[1].barIndex)
                 val yMid = (yOf(pts[0].price) + yOf(pts[1].price)) * 0.5f
                 val left = min(x1, x2); val right = max(x1, x2)
                 val bars = abs((pts[1].barIndex - pts[0].barIndex).roundToInt())
-                drawRect(col.copy(alpha = 0.15f), Offset(left, max(20f, yMid - 28f)), Size(max(10f, right - left), 56f))
-                drawLine(col, Offset(left, yMid), Offset(right, yMid), strokeWidth = 1.5f)
-                drawSmallTag("$bars bars", (left + right) * 0.5f - 22f, yMid - 24f, col, col.copy(alpha = 0.9f), Color.White)
+                if (fillA > 0.005f) drawRect(col.copy(alpha = fillA), Offset(left, max(20f, yMid - 28f)), Size(max(10f, right - left), 56f))
+                drawLine(col, Offset(left, yMid), Offset(right, yMid), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                if (d.showLabels) {
+                    drawSmallTag("$bars bars", (left + right) * 0.5f - 22f, yMid - 24f, col, col.copy(alpha = 0.9f), Color.White)
+                }
             }
             DrawingTool.MEASURE, DrawingTool.DATE_PRICE_RANGE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
@@ -2750,28 +3542,31 @@ private fun DrawScope.drawChartDrawings(
                 val mc = if (diff >= 0) palette.pos else palette.neg
                 val tl = Offset(min(x1, x2), min(y1, y2))
                 val sz = Size(abs(x2 - x1), abs(y2 - y1))
-                drawRect(mc.copy(alpha = 0.16f), tl, sz)
-                drawRect(mc, tl, sz, style = Stroke(1.4f))
-                val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%) · $bars bars"
-                drawSmallTag(lbl, tl.x + sz.width * 0.5f - 45f, tl.y - 22f, mc, mc.copy(alpha = 0.92f), Color.White)
+                if (fillA > 0.005f) drawRect(mc.copy(alpha = fillA), tl, sz)
+                drawRect(mc, tl, sz, style = Stroke(d.strokeWidth, pathEffect = dashEffect))
+                if (d.showLabels) {
+                    val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%) · $bars bars"
+                    drawSmallTag(lbl, tl.x + sz.width * 0.5f - 45f, tl.y - 22f, mc, mc.copy(alpha = 0.92f), Color.White)
+                }
             }
             DrawingTool.PRICE_LABEL -> {
                 val x = xOf(pts[0].barIndex); val y = yOf(pts[0].price)
-                val lbl = ExchangeCatalogData.formatPrice(pts[0].price, decimals)
-                drawLine(col, Offset(x, y), Offset(x + 14.dp.toPx(), y), strokeWidth = 1.5f)
+                val priceStr = ExchangeCatalogData.formatPrice(pts[0].price, decimals)
+                val lbl = if (d.customText.isNotBlank()) "${d.customText} · $priceStr" else priceStr
+                drawLine(col, Offset(x, y), Offset(x + 14.dp.toPx(), y), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 drawSmallTag(lbl, x + 14.dp.toPx(), y - 10f, col, col.copy(alpha = 0.92f), Color.White)
             }
             DrawingTool.CALLOUT -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = 1.5f)
-                val lbl = "@ ${ExchangeCatalogData.formatPrice(pts[0].price, decimals)}"
+                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val lbl = d.customText.ifBlank { "@ ${ExchangeCatalogData.formatPrice(pts[0].price, decimals)}" }
                 drawSmallTag(lbl, x2, y2 - 12f, col, palette.card, palette.ink)
             }
             DrawingTool.FLAG_MARK -> {
                 val x = xOf(pts[0].barIndex); val y = yOf(pts[0].price)
                 val h = 22.dp.toPx(); val fw = 16.dp.toPx()
-                drawLine(col, Offset(x, y), Offset(x, y - h), strokeWidth = 2f)
+                drawLine(col, Offset(x, y), Offset(x, y - h), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 val fp = Path().apply {
                     moveTo(x, y - h)
                     lineTo(x + fw, y - h + 6.dp.toPx())
@@ -2779,8 +3574,17 @@ private fun DrawScope.drawChartDrawings(
                     close()
                 }
                 drawPath(fp, col)
+                if (d.customText.isNotBlank() && d.showLabels) {
+                    drawSmallTag(d.customText, x + fw + 4f, y - h, col)
+                }
             }
             else -> Unit
+        }
+
+        if (d.customText.isNotBlank() && d.showLabels &&
+            d.tool != DrawingTool.CALLOUT && d.tool != DrawingTool.PRICE_LABEL && d.tool != DrawingTool.FLAG_MARK
+        ) {
+            drawSmallTag(d.customText, xOf(pts[0].barIndex) + 8f, yOf(pts[0].price) - 22f, col)
         }
     }
 }
