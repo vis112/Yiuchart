@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -66,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -141,16 +143,6 @@ fun ChartsScreen(
         ExchangeCatalogData.inferDecimals(livePrice)
     ).coerceIn(2, 8)
 
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.settings.showCountdown, state.replay.active, state.timeframe.id) {
-        nowMs = System.currentTimeMillis()
-        if (state.settings.showCountdown && !state.replay.active) {
-            while (true) {
-                delay(1000L)
-                nowMs = System.currentTimeMillis()
-            }
-        }
-    }
     val bullColor = Color(state.settings.bullCandleColorHex)
     val bearColor = Color(state.settings.bearCandleColorHex)
     val onAmberColor = LocalYcColors.current.onAmber
@@ -170,7 +162,7 @@ fun ChartsScreen(
                 .fillMaxWidth()
                 .background(YcSurface)
                 .border(0.5.dp, YcLine)
-                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .padding(horizontal = 6.dp, vertical = 5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -179,50 +171,71 @@ fun ChartsScreen(
                     .background(YcCard)
                     .border(1.dp, YcLine, RoundedCornerShape(8.dp))
                     .clickable { pickerTargetPaneIndex = state.activePaneIndex }
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
                     .testTag("chart_symbol_button")
             ) {
-                Icon(Icons.Default.Search, contentDescription = "Select instrument", tint = YcAccent, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(5.dp))
+                Icon(Icons.Default.Search, contentDescription = "Select instrument", tint = YcAccent, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(inst.symbol, color = YcInk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(
+                            text = inst.symbol,
+                            color = YcInk,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         ProductTag(inst.product)
                     }
-                    Text("${inst.source.label} · ${state.timeframe.label}", color = YcMuted, fontSize = 10.sp)
+                    Text(
+                        text = "${inst.source.label} · ${state.timeframe.label}",
+                        color = YcMuted,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = ExchangeCatalogData.formatPrice(livePrice, dec),
-                        color = YcInk,
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        maxLines = 1
-                    )
-                    ChangePercentPill(inst.changePercent)
-                }
-                val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size} bars" else ""
                 Text(
-                    text = if (state.isSimulated) {
-                        "Simulated feed$barCountSuffix"
-                    } else {
-                        (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
-                    },
-                    color = if (state.isSimulated) YcAmber else YcPos,
-                    fontSize = 9.sp,
-                    maxLines = 1
+                    text = ExchangeCatalogData.formatPrice(livePrice, dec),
+                    color = YcInk,
+                    fontFamily = JetBrainsMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ChangePercentPill(inst.changePercent)
+                    val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size}" else ""
+                    Text(
+                        text = if (state.isSimulated) {
+                            "Sim$barCountSuffix"
+                        } else {
+                            (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
+                        },
+                        color = if (state.isSimulated) YcAmber else YcPos,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (state.loadingCandles) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = YcAccent, strokeWidth = 2.dp)
-                Spacer(Modifier.width(3.dp))
+                CircularProgressIndicator(modifier = Modifier.size(13.dp), color = YcAccent, strokeWidth = 2.dp)
+                Spacer(Modifier.width(2.dp))
             }
 
             // Camera Screenshot Button
@@ -230,22 +243,22 @@ fun ChartsScreen(
                 onClick = {
                     capturedBitmap = ChartCaptureHelper.captureChartBounds(rootView, chartCaptureBounds)
                 },
-                modifier = Modifier.size(32.dp).testTag("chart_screenshot_button")
+                modifier = Modifier.size(29.dp).testTag("chart_screenshot_button")
             ) {
-                Icon(Icons.Default.PhotoCamera, contentDescription = "Chart snapshot", tint = YcMuted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.PhotoCamera, contentDescription = "Chart snapshot", tint = YcMuted, modifier = Modifier.size(17.dp))
             }
 
             // Multi-chart Layout Picker Button
             Box {
                 IconButton(
                     onClick = { showLayoutSheet = true },
-                    modifier = Modifier.size(32.dp).testTag("chart_layout_button")
+                    modifier = Modifier.size(29.dp).testTag("chart_layout_button")
                 ) {
                     Icon(
                         Icons.Default.GridView,
                         contentDescription = "Layout options",
                         tint = if (state.settings.layoutPreset != LayoutPreset.SINGLE) YcAccent else YcMuted,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
                 if (state.settings.layoutPreset.paneCount > 1) {
@@ -253,8 +266,8 @@ fun ChartsScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 2.dp)
-                            .size(13.dp)
+                            .padding(top = 1.dp, end = 1.dp)
+                            .size(12.dp)
                             .clip(CircleShape)
                             .background(YcAccent)
                     ) {
@@ -267,13 +280,13 @@ fun ChartsScreen(
             Box {
                 IconButton(
                     onClick = { showAlertsPanel = true },
-                    modifier = Modifier.size(32.dp).testTag("chart_alerts_button")
+                    modifier = Modifier.size(29.dp).testTag("chart_alerts_button")
                 ) {
                     Icon(
                         Icons.Default.NotificationsActive,
                         contentDescription = "Price alerts",
                         tint = if (state.alertsForSymbol.any { it.active }) YcAmber else YcMuted,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
                 val activeCount = state.alertsForSymbol.count { it.active }
@@ -282,8 +295,8 @@ fun ChartsScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 2.dp)
-                            .size(13.dp)
+                            .padding(top = 1.dp, end = 1.dp)
+                            .size(12.dp)
                             .clip(CircleShape)
                             .background(YcAmber)
                     ) {
@@ -294,21 +307,21 @@ fun ChartsScreen(
 
             IconButton(
                 onClick = { showSettings = true },
-                modifier = Modifier.size(32.dp).testTag("chart_settings_top_button")
+                modifier = Modifier.size(29.dp).testTag("chart_settings_top_button")
             ) {
-                Icon(Icons.Default.Settings, contentDescription = "Chart settings", tint = YcMuted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Settings, contentDescription = "Chart settings", tint = YcMuted, modifier = Modifier.size(17.dp))
             }
 
             // Fullscreen / Landscape toggle button
             IconButton(
                 onClick = onToggleFullscreen,
-                modifier = Modifier.size(32.dp).testTag("chart_fullscreen_button")
+                modifier = Modifier.size(29.dp).testTag("chart_fullscreen_button")
             ) {
                 Icon(
                     imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                     contentDescription = if (isFullscreen) "Exit full screen" else "Full screen landscape",
                     tint = if (isFullscreen) YcAccent else YcMuted,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -327,15 +340,17 @@ fun ChartsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     val col = if (c.c >= c.o) bullColor else bearColor
                     Text(
                         text = candleTimeFmt.format(Date(c.t)),
                         color = YcMuted,
                         fontFamily = JetBrainsMono,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.testTag("ohlcv_candle_time")
                     )
                     OhlcTag("O", ExchangeCatalogData.formatPrice(c.o, dec), col)
@@ -400,34 +415,12 @@ fun ChartsScreen(
                 }
 
                 if (state.settings.showCountdown && !state.replay.active && lastCandle != null) {
-                    val remText = formatCandleCountdown(lastCandle.t, state.timeframe.ms, nowMs)
                     val timerColor = if (lastCandle.c >= lastCandle.o) bullColor else bearColor
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(timerColor.copy(alpha = 0.14f))
-                            .border(0.6.dp, timerColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                            .testTag("ohlcv_candle_countdown")
-                    ) {
-                        Icon(
-                            Icons.Default.Schedule,
-                            contentDescription = "Candle close countdown",
-                            tint = timerColor,
-                            modifier = Modifier.size(10.dp)
-                        )
-                        Text(
-                            text = remText,
-                            color = timerColor,
-                            fontFamily = JetBrainsMono,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
+                    CandleCountdownPill(
+                        lastCandleTimeMs = lastCandle.t,
+                        timeframeMs = state.timeframe.ms,
+                        timerColor = timerColor
+                    )
                 }
             }
         }
@@ -509,6 +502,7 @@ fun ChartsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .clipToBounds()
                         .onGloballyPositioned { coords ->
                             chartCaptureBounds = coords.boundsInRoot()
                         }
@@ -1030,10 +1024,54 @@ private fun MultiPaneChartGrid(
 }
 
 @Composable
+private fun CandleCountdownPill(
+    lastCandleTimeMs: Long,
+    timeframeMs: Long,
+    timerColor: Color
+) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lastCandleTimeMs, timeframeMs) {
+        nowMs = System.currentTimeMillis()
+        while (true) {
+            delay(1000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val remText = formatCandleCountdown(lastCandleTimeMs, timeframeMs, nowMs)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier
+            .padding(start = 4.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(timerColor.copy(alpha = 0.14f))
+            .border(0.6.dp, timerColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp)
+            .testTag("ohlcv_candle_countdown")
+    ) {
+        Icon(
+            Icons.Default.Schedule,
+            contentDescription = "Candle close countdown",
+            tint = timerColor,
+            modifier = Modifier.size(10.dp)
+        )
+        Text(
+            text = remText,
+            color = timerColor,
+            fontFamily = JetBrainsMono,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 private fun OhlcTag(prefix: String, value: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$prefix ", color = YcMuted, fontSize = 10.sp)
-        Text(value, color = color, fontFamily = JetBrainsMono, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+        Text("$prefix", color = YcMuted, fontSize = 9.5.sp)
+        Text(value, color = color, fontFamily = JetBrainsMono, fontSize = 9.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
 }
 

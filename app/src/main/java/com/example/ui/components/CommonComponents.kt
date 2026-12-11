@@ -133,11 +133,13 @@ fun ChangePercentPill(changePercent: Double?) {
         color = fg,
         fontFamily = JetBrainsMono,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
+        fontSize = 10.5.sp,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
             .background(bg)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .padding(horizontal = 5.dp, vertical = 2.dp)
     )
 }
 
