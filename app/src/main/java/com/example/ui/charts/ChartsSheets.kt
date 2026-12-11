@@ -1204,8 +1204,6 @@ fun ChartSettingsSheet(
     activeIndicators: List<IndicatorConfig> = emptyList(),
     onUpdateSettings: (ChartSettings) -> Unit,
     onSelectChartType: (ChartType) -> Unit,
-    onEditIndicator: (IndicatorConfig) -> Unit = {},
-    onOpenIndicators: () -> Unit = {},
     onOpenDrawingPreferences: () -> Unit = {},
     onOpenPanePreferences: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -1227,7 +1225,7 @@ fun ChartSettingsSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Chart Settings", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = YcInk, modifier = Modifier.weight(1f))
-                TextButton(onClick = { onUpdateSettings(ChartSettings(themeMode = settings.themeMode)) }) {
+                TextButton(onClick = { onUpdateSettings(ChartSettings(themeMode = settings.themeMode, textScale = settings.textScale)) }) {
                     Text("Reset", color = YcAccent)
                 }
             }
@@ -1432,7 +1430,7 @@ fun ChartSettingsSheet(
                 }
             }
 
-            Text("INDICATORS & CROSSOVERS", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("TOOLS & PANES", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1442,43 +1440,11 @@ fun ChartSettingsSheet(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (activeIndicators.isEmpty()) {
-                    Text("No active indicators yet.", color = YcMuted, fontSize = 12.sp)
-                } else {
-                    activeIndicators.forEach { ind ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(YcSurface)
-                                .border(0.8.dp, YcLine, RoundedCornerShape(10.dp))
-                                .clickable { onEditIndicator(ind) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(ind.lineColorHex)))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ind.displayLabel(), color = YcInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Source, Levels & SMA/EMA/WMA Crossover", color = YcMuted, fontSize = 10.sp)
-                            }
-                            Icon(Icons.Default.Settings, contentDescription = "Customize ${ind.displayLabel()}", tint = YcAccent, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = onOpenIndicators,
-                        modifier = Modifier.weight(1f).testTag("settings_open_indicators")
-                    ) {
-                        Text("Indicators & Crossovers", color = YcAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = onOpenDrawingPreferences,
-                        modifier = Modifier.weight(1f).testTag("settings_open_drawing_prefs")
-                    ) {
-                        Text("Drawing Tool Setup", color = YcAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
+                OutlinedButton(
+                    onClick = onOpenDrawingPreferences,
+                    modifier = Modifier.fillMaxWidth().testTag("settings_open_drawing_prefs")
+                ) {
+                    Text("Drawing Tool Setup", color = YcAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 if (activeIndicators.any { !it.type.overlay && it.visible } && onOpenPanePreferences != null) {
                     OutlinedButton(

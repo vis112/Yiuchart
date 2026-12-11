@@ -87,6 +87,7 @@ class SettingsDataStore(private val context: Context) {
         val BULL_CANDLE_COLOR_HEX = stringPreferencesKey("bull_candle_color_hex")
         val BEAR_CANDLE_COLOR_HEX = stringPreferencesKey("bear_candle_color_hex")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val TEXT_SCALE = floatPreferencesKey("text_scale")
         val FAVORITE_TOOLS_JSON = stringPreferencesKey("favorite_tools_json")
         val INDICATORS_JSON = stringPreferencesKey("indicators_json")
     }
@@ -143,7 +144,8 @@ class SettingsDataStore(private val context: Context) {
                 drawingColorHex = prefs[Keys.DRAWING_COLOR_HEX]?.toLongOrNull() ?: 0xFF2962FFL,
                 bullCandleColorHex = prefs[Keys.BULL_CANDLE_COLOR_HEX]?.toLongOrNull() ?: 0xFF089981L,
                 bearCandleColorHex = prefs[Keys.BEAR_CANDLE_COLOR_HEX]?.toLongOrNull() ?: 0xFFF23645L,
-                themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.id)
+                themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.id),
+                textScale = (prefs[Keys.TEXT_SCALE] ?: 1.0f).coerceIn(0.8f, 1.35f)
             ),
             indicators = prefs[Keys.INDICATORS_JSON]?.let(::parseIndicators) ?: defaultPrefs.indicators
         )
@@ -236,11 +238,16 @@ class SettingsDataStore(private val context: Context) {
             it[Keys.BULL_CANDLE_COLOR_HEX] = settings.bullCandleColorHex.toString()
             it[Keys.BEAR_CANDLE_COLOR_HEX] = settings.bearCandleColorHex.toString()
             it[Keys.THEME_MODE] = settings.themeMode.id
+            it[Keys.TEXT_SCALE] = settings.textScale.coerceIn(0.8f, 1.35f)
         }
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.id }
+    }
+
+    suspend fun setTextScale(scale: Float) {
+        context.dataStore.edit { it[Keys.TEXT_SCALE] = scale.coerceIn(0.8f, 1.35f) }
     }
 
     suspend fun setIndicators(list: List<IndicatorConfig>) {

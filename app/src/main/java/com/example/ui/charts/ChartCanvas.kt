@@ -190,7 +190,7 @@ fun ChartCanvas(
         with(density) { 40.dp.toPx() }
     }
     var barSpacing by remember { mutableFloatStateOf(defaultBarSpacing) }
-    var rightOffsetBars by remember { mutableFloatStateOf(3f) }
+    var rightOffsetBars by remember { mutableFloatStateOf(1f) }
     var manualPriceLo by remember { mutableStateOf<Double?>(null) }
     var manualPriceHi by remember { mutableStateOf<Double?>(null) }
     var xhOn by remember { mutableStateOf(false) }
@@ -238,7 +238,7 @@ fun ChartCanvas(
     LaunchedEffect(chartKey) {
         if (chartKey.isNotEmpty() && chartKey != activeResetKey) {
             activeResetKey = chartKey
-            rightOffsetBars = 3f
+            rightOffsetBars = 1f
             manualPriceLo = null
             manualPriceHi = null
             xhOn = false
@@ -388,11 +388,21 @@ fun ChartCanvas(
         val samplePrice = displayCandles.lastOrNull()?.c ?: 100.0
         ExchangeCatalogData.formatPrice(samplePrice, decimals)
     }
-    val axisWidthDp = remember(compactMode, samplePriceLabel) {
-        val minW = if (compactMode) 60f else 70f
-        val maxW = if (compactMode) 86f else 100f
-        val charCount = max(samplePriceLabel.length, 6)
-        (charCount * (if (compactMode) 6.4f else 7.1f) + 14f).coerceIn(minW, maxW).dp
+    val axisWidthDp = remember(compactMode, samplePriceLabel, density.density) {
+        val measuredSampleW = textMeasurer.measure(
+            text = samplePriceLabel,
+            style = TextStyle(
+                fontFamily = JetBrainsMono,
+                fontSize = (if (compactMode) 8.8f else 9.8f).sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            maxLines = 1,
+            softWrap = false
+        ).size.width.toFloat()
+        val padPx = with(density) { (if (compactMode) 7.dp else 8.dp).toPx() }
+        val minW = if (compactMode) 48.dp else 54.dp
+        val maxW = if (compactMode) 82.dp else 94.dp
+        with(density) { (measuredSampleW + padPx).toDp() }.coerceIn(minW, maxW)
     }
     val latestAxisWidthDp by rememberUpdatedState(axisWidthDp)
 
@@ -1327,10 +1337,11 @@ fun ChartCanvas(
                 return mainH - (((price - priceLo) / span) * mainH).toFloat()
             }
 
+            val targetTickCount = (mainH / 26.dp.toPx()).roundToInt().coerceIn(if (compactMode) 4 else 6, 22)
             val niceTicks = computeNicePriceTicks(
                 lo = priceLo,
                 hi = priceHi,
-                targetCount = if (compactMode) 6 else 10,
+                targetCount = targetTickCount,
                 logScale = settings.logScale
             )
 
@@ -1613,33 +1624,33 @@ fun ChartCanvas(
             val liveTopBound = if (showLiveCountdown) {
                 val pH = 17.dp.toPx()
                 val tH = 16.dp.toPx()
-                (lastY - pH / 2f).coerceIn(2f, (mainH - pH - tH - 2f).coerceAtLeast(2f)) - 2.dp.toPx()
+                (lastY - pH / 2f).coerceIn(2f, (mainH - pH - tH - 2f).coerceAtLeast(2f))
             } else {
-                lastY - 10.dp.toPx()
+                lastY - 9.dp.toPx()
             }
             val liveBottomBound = if (showLiveCountdown) {
                 val pH = 17.dp.toPx()
                 val tH = 16.dp.toPx()
                 val tTop = (lastY - pH / 2f).coerceIn(2f, (mainH - pH - tH - 2f).coerceAtLeast(2f))
-                tTop + pH + tH + 2.dp.toPx()
+                tTop + pH + tH
             } else {
-                lastY + 10.dp.toPx()
+                lastY + 9.dp.toPx()
             }
 
             val axisBaseFontSp = if (compactMode) 8.8f else 9.8f
-            val axisMaxTextW = (axisW - 7.dp.toPx()).coerceAtLeast(28f)
+            val axisMaxTextW = (axisW - 6.dp.toPx()).coerceAtLeast(24f)
             val axisStyle = TextStyle(
                 fontFamily = JetBrainsMono,
                 fontSize = axisBaseFontSp.sp,
                 color = palette.muted
             )
-            val minTickGapPx = if (compactMode) 14.dp.toPx() else 15.dp.toPx()
-            val edgeMarginPx = 4.dp.toPx()
+            val minTickGapPx = if (compactMode) 12.dp.toPx() else 13.dp.toPx()
+            val edgeMarginPx = 2.dp.toPx()
             var lastDrawnTickY = Float.NEGATIVE_INFINITY
             val tickPrices = if (niceTicks.isNotEmpty()) {
                 niceTicks
             } else {
-                val fallbackRows = if (compactMode) 5 else 8
+                val fallbackRows = if (compactMode) 5 else 10
                 (1 until fallbackRows).map { r ->
                     val gy = mainH * r / fallbackRows
                     if (settings.logScale && priceLo > 0) {
@@ -1654,7 +1665,6 @@ fun ChartCanvas(
                 for (tick in tickPrices) {
                     val gy = yOf(tick)
                     if (gy < edgeMarginPx || gy > mainH - edgeMarginPx) continue
-                    if (gy in liveTopBound..liveBottomBound) continue
                     if (abs(gy - lastDrawnTickY) < minTickGapPx) continue
                     val label = ExchangeCatalogData.formatPrice(tick, decimals)
                     val m = textMeasurer.measureSingleLineAxisTextCached(
@@ -1664,7 +1674,9 @@ fun ChartCanvas(
                         baseFontSizeSp = axisBaseFontSp,
                         maxWidthPx = axisMaxTextW
                     )
-                    drawText(m, topLeft = Offset(plotW + 4.dp.toPx(), gy - m.size.height / 2f))
+                    val halfH = m.size.height * 0.45f
+                    if (gy + halfH > liveTopBound && gy - halfH < liveBottomBound) continue
+                    drawText(m, topLeft = Offset(plotW + 3.dp.toPx(), gy - m.size.height / 2f))
                     lastDrawnTickY = gy
                 }
             }
@@ -2521,8 +2533,8 @@ private fun computeNicePriceTicks(
     logScale: Boolean
 ): List<Double> {
     if (!lo.isFinite() || !hi.isFinite() || hi <= lo) return emptyList()
-    val safeTarget = targetCount.coerceIn(4, 14)
-    val ticks = ArrayList<Double>(safeTarget + 6)
+    val safeTarget = targetCount.coerceIn(4, 24)
+    val ticks = ArrayList<Double>(safeTarget + 8)
 
     if (logScale && lo > 0.0 && hi / lo > 2.2) {
         val minExp = floor(log10(lo)).toInt()
@@ -2535,7 +2547,7 @@ private fun computeNicePriceTicks(
                 if (v > lo && v < hi) ticks.add(v)
             }
         }
-        if (ticks.size >= 4) return ticks.take(18)
+        if (ticks.size >= 4) return ticks.take(24)
         ticks.clear()
     }
 
@@ -2548,9 +2560,11 @@ private fun computeNicePriceTicks(
         norm <= 1.65 -> 1.5
         norm <= 2.2 -> 2.0
         norm <= 2.7 -> 2.5
-        norm <= 3.6 -> 3.0
-        norm <= 5.5 -> 5.0
-        norm <= 8.0 -> 7.5
+        norm <= 3.5 -> 3.0
+        norm <= 4.5 -> 4.0
+        norm <= 5.8 -> 5.0
+        norm <= 7.8 -> 7.5
+        norm <= 9.0 -> 8.0
         else -> 10.0
     }
     var step = niceNorm * mag
@@ -2561,7 +2575,7 @@ private fun computeNicePriceTicks(
         val first = ceil(lo / s) * s
         var v = first
         var guard = 0
-        while (v <= hi && guard < 24) {
+        while (v <= hi && guard < 36) {
             if (v > lo) ticks.add(v)
             v += s
             guard++
@@ -2569,7 +2583,7 @@ private fun computeNicePriceTicks(
     }
 
     fillTicks(step)
-    if (ticks.size < 4 && step * 0.5 > 0.0) {
+    if (ticks.size < (safeTarget / 2).coerceAtLeast(4) && step * 0.5 > 0.0) {
         step *= 0.5
         fillTicks(step)
     }
@@ -2602,7 +2616,7 @@ private fun DrawScope.drawAxisTag(
     fg: Color,
     border: Color? = null
 ) {
-    val maxTextW = (axisW - 8.dp.toPx()).coerceAtLeast(24f)
+    val maxTextW = (axisW - 6.dp.toPx()).coerceAtLeast(24f)
     val m = textMeasurer.measureSingleLineAxisText(
         text = label,
         color = fg,
@@ -2615,20 +2629,20 @@ private fun DrawScope.drawAxisTag(
     val top = (y - h / 2f).coerceIn(2f, maxTop)
     drawRoundRect(
         color = bg,
-        topLeft = Offset(plotW + 2.dp.toPx(), top),
-        size = Size(axisW - 4.dp.toPx(), h),
+        topLeft = Offset(plotW + 1.5.dp.toPx(), top),
+        size = Size(axisW - 3.dp.toPx(), h),
         cornerRadius = CornerRadius(4.dp.toPx())
     )
     if (border != null) {
         drawRoundRect(
             color = border,
-            topLeft = Offset(plotW + 2.dp.toPx(), top),
-            size = Size(axisW - 4.dp.toPx(), h),
+            topLeft = Offset(plotW + 1.5.dp.toPx(), top),
+            size = Size(axisW - 3.dp.toPx(), h),
             cornerRadius = CornerRadius(4.dp.toPx()),
             style = Stroke(1.2f)
         )
     }
-    drawText(m, topLeft = Offset(plotW + 4.dp.toPx(), top + (h - m.size.height) / 2f))
+    drawText(m, topLeft = Offset(plotW + 3.5.dp.toPx(), top + (h - m.size.height) / 2f))
 }
 
 private fun DrawScope.drawAxisLivePriceWithCountdown(
@@ -2642,7 +2656,7 @@ private fun DrawScope.drawAxisLivePriceWithCountdown(
     accent: Color,
     timerBg: Color
 ) {
-    val maxTextW = (axisW - 8.dp.toPx()).coerceAtLeast(24f)
+    val maxTextW = (axisW - 6.dp.toPx()).coerceAtLeast(24f)
     val pm = textMeasurer.measureSingleLineAxisText(
         text = priceLabel,
         color = Color.White,
@@ -2662,8 +2676,8 @@ private fun DrawScope.drawAxisLivePriceWithCountdown(
     val totalH = priceH + timerH
     val maxTop = (mainH - totalH - 2f).coerceAtLeast(2f)
     val top = (y - priceH / 2f).coerceIn(2f, maxTop)
-    val boxLeft = plotW + 2.dp.toPx()
-    val boxW = axisW - 4.dp.toPx()
+    val boxLeft = plotW + 1.5.dp.toPx()
+    val boxW = axisW - 3.dp.toPx()
 
     // Top price badge
     drawRoundRect(
@@ -2672,7 +2686,7 @@ private fun DrawScope.drawAxisLivePriceWithCountdown(
         size = Size(boxW, priceH),
         cornerRadius = CornerRadius(3.dp.toPx())
     )
-    drawText(pm, topLeft = Offset(plotW + 4.dp.toPx(), top + (priceH - pm.size.height) / 2f))
+    drawText(pm, topLeft = Offset(plotW + 3.5.dp.toPx(), top + (priceH - pm.size.height) / 2f))
 
     // Attached countdown timer pill underneath
     val timerTop = top + priceH
@@ -2689,7 +2703,7 @@ private fun DrawScope.drawAxisLivePriceWithCountdown(
         cornerRadius = CornerRadius(3.dp.toPx()),
         style = Stroke(1f)
     )
-    drawText(tm, topLeft = Offset(plotW + 4.dp.toPx(), timerTop + (timerH - tm.size.height) / 2f))
+    drawText(tm, topLeft = Offset(plotW + 3.5.dp.toPx(), timerTop + (timerH - tm.size.height) / 2f))
 }
 
 internal fun formatCandleCountdown(lastCandleTimeMs: Long, timeframeMs: Long, nowMs: Long): String {
@@ -2749,6 +2763,49 @@ private fun distPointToSegment(p: Offset, a: Offset, b: Offset): Float {
     return hypot(p.x - (a.x + t * abx), p.y - (a.y + t * aby))
 }
 
+private fun extendSegmentOffsets(
+    a: Offset,
+    b: Offset,
+    extendLeft: Boolean,
+    extendRight: Boolean,
+    extLen: Float
+): Pair<Offset, Offset> {
+    if (!extendLeft && !extendRight) return a to b
+    val aIsLeft = a.x < b.x || (a.x == b.x && a.y <= b.y)
+    val leftPt = if (aIsLeft) a else b
+    val rightPt = if (aIsLeft) b else a
+    val dx = rightPt.x - leftPt.x
+    val dy = rightPt.y - leftPt.y
+    val mag = hypot(dx, dy)
+    if (mag < 1e-3f) return leftPt to rightPt
+    val ux = dx / mag
+    val uy = dy / mag
+    val start = if (extendLeft) Offset(leftPt.x - ux * extLen, leftPt.y - uy * extLen) else leftPt
+    val end = if (extendRight) Offset(rightPt.x + ux * extLen, rightPt.y + uy * extLen) else rightPt
+    return start to end
+}
+
+private fun extendLineToXSpan(
+    a: Offset,
+    b: Offset,
+    minX: Float,
+    maxX: Float,
+    extendLeft: Boolean,
+    extendRight: Boolean,
+    extLen: Float
+): Pair<Offset, Offset> {
+    if (!extendLeft && !extendRight) return a to b
+    val leftPt = if (a.x <= b.x) a else b
+    val rightPt = if (a.x <= b.x) b else a
+    val dx = rightPt.x - leftPt.x
+    if (abs(dx) < 0.5f) return extendSegmentOffsets(a, b, extendLeft, extendRight, extLen)
+    val slope = (rightPt.y - leftPt.y) / dx
+    val startX = if (extendLeft) min(leftPt.x, minX) else leftPt.x
+    val endX = if (extendRight) max(rightPt.x, maxX) else rightPt.x
+    return Offset(startX, leftPt.y + slope * (startX - leftPt.x)) to
+        Offset(endX, leftPt.y + slope * (endX - leftPt.x))
+}
+
 private fun findHitDrawing(
     pos: Offset,
     drawings: List<ChartDrawing>,
@@ -2785,8 +2842,20 @@ private fun findHitDrawing(
             DrawingTool.HLINE -> abs(yOf(pts[0].price) - pos.y) <= bodyTol
             DrawingTool.VLINE -> abs(xOf(pts[0].barIndex) - pos.x) <= bodyTol
             DrawingTool.CROSS_LINE -> abs(yOf(pts[0].price) - pos.y) <= bodyTol || abs(xOf(pts[0].barIndex) - pos.x) <= bodyTol
-            DrawingTool.HRAY -> pos.x >= xOf(pts[0].barIndex) - bodyTol && abs(yOf(pts[0].price) - pos.y) <= bodyTol
-            DrawingTool.TRENDLINE, DrawingTool.TREND_ANGLE, DrawingTool.INFO_LINE, DrawingTool.ARROW -> {
+            DrawingTool.HRAY -> (d.extendLeft || pos.x >= xOf(pts[0].barIndex) - bodyTol) && abs(yOf(pts[0].price) - pos.y) <= bodyTol
+            DrawingTool.TRENDLINE, DrawingTool.TREND_ANGLE, DrawingTool.INFO_LINE -> {
+                if (pts.size < 2) false else {
+                    val (s, e) = extendSegmentOffsets(
+                        Offset(xOf(pts[0].barIndex), yOf(pts[0].price)),
+                        Offset(xOf(pts[1].barIndex), yOf(pts[1].price)),
+                        d.extendLeft,
+                        d.extendRight,
+                        max(plotW, mainH) * 2.5f + 1600f
+                    )
+                    distPointToSegment(pos, s, e) <= bodyTol
+                }
+            }
+            DrawingTool.ARROW -> {
                 if (pts.size < 2) false else distPointToSegment(
                     pos,
                     Offset(xOf(pts[0].barIndex), yOf(pts[0].price)),
@@ -2819,8 +2888,9 @@ private fun findHitDrawing(
                     val b = Offset(xOf(pts[1].barIndex), yOf(pts[1].price))
                     val dx = b.x - a.x; val dy = b.y - a.y
                     val mag = hypot(dx, dy).coerceAtLeast(1f)
+                    val start = if (d.extendLeft) Offset(a.x - dx / mag * 3000f, a.y - dy / mag * 3000f) else a
                     val far = Offset(a.x + dx / mag * 3000f, a.y + dy / mag * 3000f)
-                    distPointToSegment(pos, a, far) <= bodyTol
+                    distPointToSegment(pos, start, far) <= bodyTol
                 }
             }
             DrawingTool.EXTENDED -> {
@@ -2848,8 +2918,10 @@ private fun findHitDrawing(
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                     val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                    val l = min(x1, x2) - bodyTol
-                    val r = max(max(x1, x2), min(x1, x2) + 70f) + bodyTol
+                    val rawL = min(x1, x2)
+                    val rawR = max(max(x1, x2), rawL + 70f)
+                    val l = (if (d.extendLeft) 0f else rawL) - bodyTol
+                    val r = (if (d.extendRight) plotW else rawR) + bodyTol
                     val t = min(y1, y2) - bodyTol; val b = max(y1, y2) + bodyTol
                     pos.x in l..r && pos.y in t..b
                 }
@@ -2869,8 +2941,10 @@ private fun findHitDrawing(
                     val reward = abs(pts[1].price - entry).coerceAtLeast(entry * 0.002)
                     val target = if (isLong) entry + reward else max(1e-6, entry - reward)
                     val stop = if (isLong) max(1e-6, entry - reward * 0.5) else entry + reward * 0.5
-                    val xLeft = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex)) - bodyTol
-                    val xRight = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), xLeft + 120f) + bodyTol
+                    val rawL = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex))
+                    val rawR = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), rawL + 120f)
+                    val xLeft = (if (d.extendLeft) 0f else rawL) - bodyTol
+                    val xRight = (if (d.extendRight) plotW else rawR) + bodyTol
                     val yTop = min(yOf(target), yOf(stop)) - bodyTol
                     val yBot = max(yOf(target), yOf(stop)) + bodyTol
                     pos.x in xLeft..xRight && pos.y in yTop..yBot
@@ -2901,11 +2975,13 @@ private fun findHitDrawing(
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                     val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    val extLen = max(plotW, mainH) * 2.5f + 1600f
+                    val (sBase, eBase) = extendSegmentOffsets(Offset(x1, y1), Offset(x2, y2), d.extendLeft, d.extendRight, extLen)
+                    val baseHit = distPointToSegment(pos, sBase, eBase) <= bodyTol
                     if (pts.size >= 3) {
                         val dy = yOf(pts[2].price) - ((y1 + y2) / 2f)
-                        val oppHit = distPointToSegment(pos, Offset(x1, y1 + dy), Offset(x2, y2 + dy)) <= bodyTol
-                        val midHit = distPointToSegment(pos, Offset(x1, y1 + dy * 0.5f), Offset(x2, y2 + dy * 0.5f)) <= bodyTol
+                        val oppHit = distPointToSegment(pos, Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy)) <= bodyTol
+                        val midHit = distPointToSegment(pos, Offset(sBase.x, sBase.y + dy * 0.5f), Offset(eBase.x, eBase.y + dy * 0.5f)) <= bodyTol
                         baseHit || oppHit || midHit
                     } else baseHit
                 }
@@ -2914,10 +2990,12 @@ private fun findHitDrawing(
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                     val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    val extLen = max(plotW, mainH) * 2.5f + 1600f
+                    val (sBase, eBase) = extendLineToXSpan(Offset(x1, y1), Offset(x2, y2), -400f, plotW + 400f, d.extendLeft, d.extendRight, extLen)
+                    val baseHit = distPointToSegment(pos, sBase, eBase) <= bodyTol
                     if (pts.size >= 3) {
                         val y3 = yOf(pts[2].price)
-                        baseHit || distPointToSegment(pos, Offset(x1, y3), Offset(x2, y3)) <= bodyTol
+                        baseHit || distPointToSegment(pos, Offset(sBase.x, y3), Offset(eBase.x, y3)) <= bodyTol
                     } else baseHit
                 }
             }
@@ -2925,11 +3003,14 @@ private fun findHitDrawing(
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                     val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    val extLen = max(plotW, mainH) * 2.5f + 1600f
+                    val (sBase, eBase) = extendLineToXSpan(Offset(x1, y1), Offset(x2, y2), -400f, plotW + 400f, d.extendLeft, d.extendRight, extLen)
+                    val baseHit = distPointToSegment(pos, sBase, eBase) <= bodyTol
                     if (pts.size >= 3) {
                         val y3 = yOf(pts[2].price)
                         val oppY2 = y3 - (y2 - y1)
-                        baseHit || distPointToSegment(pos, Offset(x1, y3), Offset(x2, oppY2)) <= bodyTol
+                        val (sOpp, eOpp) = extendLineToXSpan(Offset(x1, y3), Offset(x2, oppY2), -400f, plotW + 400f, d.extendLeft, d.extendRight, extLen)
+                        baseHit || distPointToSegment(pos, sOpp, eOpp) <= bodyTol
                     } else baseHit
                 }
             }
@@ -2937,12 +3018,14 @@ private fun findHitDrawing(
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                     val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                    val baseHit = distPointToSegment(pos, Offset(x1, y1), Offset(x2, y2)) <= bodyTol
+                    val extLen = max(plotW, mainH) * 2.5f + 1600f
+                    val (sBase, eBase) = extendSegmentOffsets(Offset(x1, y1), Offset(x2, y2), d.extendLeft, d.extendRight, extLen)
+                    val baseHit = distPointToSegment(pos, sBase, eBase) <= bodyTol
                     if (pts.size >= 3) {
                         val baseDy = yOf(pts[2].price) - ((y1 + y2) / 2f)
                         baseHit || listOf(0.382f, 0.618f, 1.0f, 1.618f).any { r ->
                             val dy = baseDy * r
-                            distPointToSegment(pos, Offset(x1, y1 + dy), Offset(x2, y2 + dy)) <= bodyTol
+                            distPointToSegment(pos, Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy)) <= bodyTol
                         }
                     } else baseHit
                 }
@@ -2983,7 +3066,9 @@ private fun findHitDrawing(
             DrawingTool.FIB_RET, DrawingTool.FIB_EXT -> {
                 if (pts.size < 2) false else {
                     val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts.last().barIndex)
-                    val l = min(x1, x2) - bodyTol; val r = max(max(x1, x2), min(x1, x2) + 110f) + bodyTol
+                    val rawL = min(x1, x2); val rawR = max(max(x1, x2), rawL + 110f)
+                    val l = (if (d.extendLeft) 0f else rawL) - bodyTol
+                    val r = (if (d.extendRight) plotW else rawR) + bodyTol
                     val ys = pts.map { yOf(it.price) }.toMutableList()
                     if (d.tool == DrawingTool.FIB_EXT) {
                         val baseDiff = pts[1].price - pts[0].price
@@ -3120,15 +3205,26 @@ private fun DrawScope.drawChartDrawings(
             DrawingTool.HRAY -> {
                 val x = xOf(pts[0].barIndex)
                 val y = yOf(pts[0].price)
-                if (y in 0f..mainH) drawLine(col, Offset(x, y), Offset(plotW, y), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val startX = if (d.extendLeft) 0f else x
+                if (y in 0f..mainH) drawLine(col, Offset(startX, y), Offset(plotW, y), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.TRENDLINE -> if (pts.size >= 2) {
-                drawLine(col, Offset(xOf(pts[0].barIndex), yOf(pts[0].price)), Offset(xOf(pts[1].barIndex), yOf(pts[1].price)), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (s, e) = extendSegmentOffsets(
+                    Offset(xOf(pts[0].barIndex), yOf(pts[0].price)),
+                    Offset(xOf(pts[1].barIndex), yOf(pts[1].price)),
+                    d.extendLeft,
+                    d.extendRight,
+                    extLen
+                )
+                drawLine(col, s, e, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
             }
             DrawingTool.TREND_ANGLE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (s, e) = extendSegmentOffsets(Offset(x1, y1), Offset(x2, y2), d.extendLeft, d.extendRight, extLen)
+                drawLine(col, s, e, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 drawLine(col.copy(alpha = 0.5f), Offset(x1, y1), Offset(x2, y1), strokeWidth = 1.1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)))
                 if (d.showLabels) {
                     val deg = Math.toDegrees(atan2((y1 - y2).toDouble(), (x2 - x1).toDouble()))
@@ -3138,7 +3234,9 @@ private fun DrawScope.drawChartDrawings(
             DrawingTool.INFO_LINE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (s, e) = extendSegmentOffsets(Offset(x1, y1), Offset(x2, y2), d.extendLeft, d.extendRight, extLen)
+                drawLine(col, s, e, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (d.showLabels) {
                     val diff = pts[1].price - pts[0].price
                     val pct = if (pts[0].price != 0.0) (diff / pts[0].price) * 100.0 else 0.0
@@ -3194,7 +3292,8 @@ private fun DrawScope.drawChartDrawings(
                 val dx = x2 - x1; val dy = y2 - y1
                 if (abs(dx) > 0.5f || abs(dy) > 0.5f) {
                     val scale = 3000f / hypot(dx, dy)
-                    drawLine(col, Offset(x1, y1), Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    val start = if (d.extendLeft) Offset(x1 - dx * scale, y1 - dy * scale) else Offset(x1, y1)
+                    drawLine(col, start, Offset(x1 + dx * scale, y1 + dy * scale), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 }
             }
             DrawingTool.EXTENDED -> if (pts.size >= 2) {
@@ -3277,14 +3376,17 @@ private fun DrawScope.drawChartDrawings(
             DrawingTool.PARALLEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (sBase, eBase) = extendSegmentOffsets(Offset(x1, y1), Offset(x2, y2), d.extendLeft, d.extendRight, extLen)
+                drawLine(col, sBase, eBase, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val dy = yOf(pts[2].price) - ((y1 + y2) / 2f)
-                    drawLine(col, Offset(x1, y1 + dy), Offset(x2, y2 + dy), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
-                    drawLine(col.copy(alpha = 0.65f), Offset(x1, y1 + dy * 0.5f), Offset(x2, y2 + dy * 0.5f), strokeWidth = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)))
+                    drawLine(col, Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    drawLine(col.copy(alpha = 0.65f), Offset(sBase.x, sBase.y + dy * 0.5f), Offset(eBase.x, eBase.y + dy * 0.5f), strokeWidth = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)))
                     if (fillA > 0.005f) {
                         val fill = Path().apply {
-                            moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, y2 + dy); lineTo(x1, y1 + dy); close()
+                            moveTo(sBase.x, sBase.y); lineTo(eBase.x, eBase.y)
+                            lineTo(eBase.x, eBase.y + dy); lineTo(sBase.x, sBase.y + dy); close()
                         }
                         drawPath(fill, col.copy(alpha = fillA))
                     }
@@ -3293,12 +3395,14 @@ private fun DrawScope.drawChartDrawings(
             DrawingTool.FLAT_CHANNEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (sBase, eBase) = extendLineToXSpan(Offset(x1, y1), Offset(x2, y2), -400f, plotW + 400f, d.extendLeft, d.extendRight, extLen)
+                drawLine(col, sBase, eBase, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val y3 = yOf(pts[2].price)
-                    drawLine(col, Offset(x1, y3), Offset(x2, y3), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    drawLine(col, Offset(sBase.x, y3), Offset(eBase.x, y3), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                     if (fillA > 0.005f) {
-                        val fill = Path().apply { moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, y3); lineTo(x1, y3); close() }
+                        val fill = Path().apply { moveTo(sBase.x, sBase.y); lineTo(eBase.x, eBase.y); lineTo(eBase.x, y3); lineTo(sBase.x, y3); close() }
                         drawPath(fill, col.copy(alpha = fillA))
                     }
                 }
@@ -3306,13 +3410,16 @@ private fun DrawScope.drawChartDrawings(
             DrawingTool.DISJOINT_CHANNEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (sBase, eBase) = extendLineToXSpan(Offset(x1, y1), Offset(x2, y2), -400f, plotW + 400f, d.extendLeft, d.extendRight, extLen)
+                drawLine(col, sBase, eBase, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val y3 = yOf(pts[2].price)
                     val oppY2 = y3 - (y2 - y1)
-                    drawLine(col, Offset(x1, y3), Offset(x2, oppY2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                    val (sOpp, eOpp) = extendLineToXSpan(Offset(x1, y3), Offset(x2, oppY2), -400f, plotW + 400f, d.extendLeft, d.extendRight, extLen)
+                    drawLine(col, sOpp, eOpp, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                     if (fillA > 0.005f) {
-                        val fill = Path().apply { moveTo(x1, y1); lineTo(x2, y2); lineTo(x2, oppY2); lineTo(x1, y3); close() }
+                        val fill = Path().apply { moveTo(sBase.x, sBase.y); lineTo(eBase.x, eBase.y); lineTo(eOpp.x, eOpp.y); lineTo(sOpp.x, sOpp.y); close() }
                         drawPath(fill, col.copy(alpha = fillA))
                     }
                 }
@@ -3337,7 +3444,9 @@ private fun DrawScope.drawChartDrawings(
             }
             DrawingTool.FIB_RET -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts[1].barIndex)
-                val left = min(x1, x2); val right = max(max(x1, x2), left + 90f)
+                val rawLeft = min(x1, x2); val rawRight = max(max(x1, x2), rawLeft + 90f)
+                val left = if (d.extendLeft) 0f else rawLeft
+                val right = if (d.extendRight) plotW else rawRight
                 val pStart = pts[0].price; val pEnd = pts[1].price
                 val fibs = listOf(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
                 val fibColors = listOf(0xFF929DADL, 0xFFF23645L, 0xFFF5A524L, 0xFF089981L, 0xFF26C6DAL, 0xFF2962FFL, 0xFFAB47BCL)
@@ -3353,13 +3462,15 @@ private fun DrawScope.drawChartDrawings(
                     if (d.showLabels) {
                         val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
                         val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
-                        drawText(m, topLeft = Offset(left + 4f, fy - m.size.height - 2f))
+                        drawText(m, topLeft = Offset(max(left, 0f) + 4f, fy - m.size.height - 2f))
                     }
                 }
             }
             DrawingTool.FIB_EXT -> if (pts.size >= 2) {
-                val xLeft = min(xOf(pts[0].barIndex), xOf(pts.last().barIndex))
-                val xRight = max(max(xOf(pts[0].barIndex), xOf(pts.last().barIndex)), xLeft + 110f)
+                val rawLeft = min(xOf(pts[0].barIndex), xOf(pts.last().barIndex))
+                val rawRight = max(max(xOf(pts[0].barIndex), xOf(pts.last().barIndex)), rawLeft + 110f)
+                val xLeft = if (d.extendLeft) 0f else rawLeft
+                val xRight = if (d.extendRight) plotW else rawRight
                 val baseDiff = pts[1].price - pts[0].price
                 val anchor = if (pts.size >= 3) pts[2].price else pts[1].price
                 val extRatios = listOf(0.0, 0.382, 0.618, 1.0, 1.272, 1.618, 2.0)
@@ -3372,19 +3483,21 @@ private fun DrawScope.drawChartDrawings(
                     if (d.showLabels) {
                         val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
                         val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
-                        drawText(m, topLeft = Offset(xLeft + 4f, fy - m.size.height - 2f))
+                        drawText(m, topLeft = Offset(max(xLeft, 0f) + 4f, fy - m.size.height - 2f))
                     }
                 }
             }
             DrawingTool.FIB_CHANNEL -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                drawLine(col, Offset(x1, y1), Offset(x2, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                val extLen = max(plotW, mainH) * 2.5f + 1600f
+                val (sBase, eBase) = extendSegmentOffsets(Offset(x1, y1), Offset(x2, y2), d.extendLeft, d.extendRight, extLen)
+                drawLine(col, sBase, eBase, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val baseDy = yOf(pts[2].price) - ((y1 + y2) / 2f)
                     listOf(0.382f, 0.618f, 1.0f, 1.618f).forEach { r ->
                         val dy = baseDy * r
-                        drawLine(col.copy(alpha = 0.78f), Offset(x1, y1 + dy), Offset(x2, y2 + dy), strokeWidth = 1.2f, pathEffect = dashEffect)
+                        drawLine(col.copy(alpha = 0.78f), Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy), strokeWidth = 1.2f, pathEffect = dashEffect)
                     }
                 }
             }
@@ -3490,8 +3603,10 @@ private fun DrawScope.drawChartDrawings(
                 val reward = abs(pts[1].price - entry).coerceAtLeast(entry * 0.002)
                 val target = if (isLong) entry + reward else max(1e-6, entry - reward)
                 val stop = if (isLong) max(1e-6, entry - reward * 0.5) else entry + reward * 0.5
-                val xLeft = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex))
-                val xRight = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), xLeft + 120f)
+                val rawLeft = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex))
+                val rawRight = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), rawLeft + 120f)
+                val xLeft = if (d.extendLeft) 0f else rawLeft
+                val xRight = if (d.extendRight) plotW else rawRight
                 val yEntry = yOf(entry); val yTarget = yOf(target); val yStop = yOf(stop)
                 val posAlpha = (fillA * 1.5f).coerceIn(0.05f, 0.55f)
                 val profitTop = min(yEntry, yTarget); val profitH = abs(yTarget - yEntry)
@@ -3503,13 +3618,15 @@ private fun DrawScope.drawChartDrawings(
                 drawLine(palette.ink, Offset(xLeft, yEntry), Offset(xRight, yEntry), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (d.showLabels) {
                     val rr = reward / max(1e-9, abs(entry - stop))
-                    drawSmallTag("${if (isLong) "LONG" else "SHORT"} · R:R ${"%.1f".format(rr)}", xLeft + 4f, yEntry - 20f, if (isLong) palette.pos else palette.neg)
+                    drawSmallTag("${if (isLong) "LONG" else "SHORT"} · R:R ${"%.1f".format(rr)}", max(xLeft, 0f) + 4f, yEntry - 20f, if (isLong) palette.pos else palette.neg)
                 }
             }
             DrawingTool.PRICE_RANGE -> if (pts.size >= 2) {
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
-                val left = min(x1, x2); val right = max(max(x1, x2), left + 70f)
+                val rawLeft = min(x1, x2); val rawRight = max(max(x1, x2), rawLeft + 70f)
+                val left = if (d.extendLeft) 0f else rawLeft
+                val right = if (d.extendRight) plotW else rawRight
                 val top = min(y1, y2); val h = abs(y2 - y1)
                 val diff = pts[1].price - pts[0].price
                 val pct = if (pts[0].price != 0.0) (diff / pts[0].price) * 100.0 else 0.0
@@ -3519,7 +3636,7 @@ private fun DrawScope.drawChartDrawings(
                 drawLine(mc, Offset(left, y2), Offset(right, y2), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (d.showLabels) {
                     val lbl = "${if (diff >= 0) "+" else ""}${ExchangeCatalogData.formatPrice(diff, decimals)} (${"%.2f".format(pct)}%)"
-                    drawSmallTag(lbl, left + 4f, top + 4f, mc, mc.copy(alpha = 0.9f), Color.White)
+                    drawSmallTag(lbl, max(left, 0f) + 4f, top + 4f, mc, mc.copy(alpha = 0.9f), Color.White)
                 }
             }
             DrawingTool.DATE_RANGE -> if (pts.size >= 2) {

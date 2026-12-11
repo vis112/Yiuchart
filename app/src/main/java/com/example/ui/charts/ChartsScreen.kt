@@ -41,8 +41,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -414,168 +412,6 @@ fun ChartsScreen(
                         timerColor = timerColor
                     )
                 }
-            }
-        }
-
-        // 2b. Dedicated Active Indicators & Quick Customize Strip (always visible)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(YcBg)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 3.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(YcCard)
-                    .border(0.8.dp, YcAccent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                    .clickable { showIndicators = true }
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                    .testTag("quick_add_indicator_chip")
-            ) {
-                Icon(Icons.Default.Functions, contentDescription = "Indicators & crossovers", tint = YcAccent, modifier = Modifier.size(12.dp))
-                Text("fx", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-
-            state.indicators.forEach { ind ->
-                val indCol = Color(ind.lineColorHex)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (ind.visible) YcCard else YcSurface)
-                        .border(
-                            0.8.dp,
-                            indCol.copy(alpha = if (ind.visible) 0.55f else 0.25f),
-                            RoundedCornerShape(6.dp)
-                        )
-                        .clickable { editingIndicator = ind }
-                        .padding(start = 6.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
-                        .testTag("chart_indicator_chip_${ind.id}")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(indCol.copy(alpha = if (ind.visible) 1f else 0.4f))
-                    )
-                    Text(
-                        text = ind.displayLabel(),
-                        color = if (ind.visible) YcInk else YcMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Customize ${ind.displayLabel()}",
-                        tint = YcAccent,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { viewModel.toggleIndicatorVisibility(ind.id) }
-                            .padding(2.dp)
-                            .testTag("chart_indicator_vis_${ind.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (ind.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                            contentDescription = if (ind.visible) "Hide ${ind.displayLabel()}" else "Show ${ind.displayLabel()}",
-                            tint = YcMuted,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { viewModel.removeIndicator(ind.id) }
-                            .padding(2.dp)
-                            .testTag("chart_indicator_remove_${ind.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Remove ${ind.displayLabel()}",
-                            tint = YcMuted,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(YcCard)
-                    .border(0.8.dp, YcLine, RoundedCornerShape(6.dp))
-                    .clickable { showSettings = true }
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                    .testTag("quick_chart_settings_chip")
-            ) {
-                Icon(Icons.Default.Tune, contentDescription = "Chart customization & grid settings", tint = YcAccent, modifier = Modifier.size(12.dp))
-                Text("Customize", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            val hasVisibleOscillator = state.indicators.any { !it.type.overlay && it.visible }
-            if (hasVisibleOscillator) {
-                val panePopupActive = customizingPaneIndicatorId != null
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (panePopupActive) YcAccent.copy(alpha = 0.2f) else YcCard)
-                        .border(0.8.dp, if (panePopupActive) YcAccent else YcLine, RoundedCornerShape(6.dp))
-                        .clickable {
-                            if (panePopupActive) {
-                                customizingPaneIndicatorId = null
-                            } else {
-                                val firstOsc = state.indicators.firstOrNull { !it.type.overlay && it.visible }
-                                if (firstOsc != null) {
-                                    customizingPaneIndicatorId = firstOsc.id
-                                    showDrawingPrefsPopup = false
-                                    editingDrawingId = null
-                                }
-                            }
-                        }
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                        .testTag("quick_pane_settings_chip")
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = "Indicator pane customization", tint = YcAccent, modifier = Modifier.size(12.dp))
-                    Text("Pane Setup", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (showDrawingPrefsPopup) YcAccent.copy(alpha = 0.2f) else YcCard)
-                    .border(0.8.dp, if (showDrawingPrefsPopup) YcAccent else YcLine, RoundedCornerShape(6.dp))
-                    .clickable {
-                        showDrawingPrefsPopup = !showDrawingPrefsPopup
-                        if (showDrawingPrefsPopup) {
-                            customizingPaneIndicatorId = null
-                            editingDrawingId = null
-                        }
-                    }
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                    .testTag("quick_tool_settings_chip")
-            ) {
-                Icon(Icons.Default.Brush, contentDescription = "Tool settings & drawings", tint = YcAccent, modifier = Modifier.size(12.dp))
-                Text("Tool Setup", color = YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -1043,14 +879,6 @@ fun ChartsScreen(
             activeIndicators = state.indicators,
             onUpdateSettings = { viewModel.updateSettings(it) },
             onSelectChartType = { viewModel.setChartType(it) },
-            onEditIndicator = { ind ->
-                showSettings = false
-                editingIndicator = ind
-            },
-            onOpenIndicators = {
-                showSettings = false
-                showIndicators = true
-            },
             onOpenDrawingPreferences = {
                 showSettings = false
                 customizingPaneIndicatorId = null

@@ -430,6 +430,22 @@ enum class DrawingTool(
 
     val isFreehand: Boolean get() = requiredPoints == -1
 
+    val supportsExtendLeft: Boolean
+        get() = this in setOf(
+            TRENDLINE, RAY, INFO_LINE, TREND_ANGLE, HRAY,
+            PARALLEL, FLAT_CHANNEL, DISJOINT_CHANNEL,
+            FIB_RET, FIB_EXT, FIB_CHANNEL,
+            LONG_POS, SHORT_POS, PRICE_RANGE
+        )
+
+    val supportsExtendRight: Boolean
+        get() = this in setOf(
+            TRENDLINE, INFO_LINE, TREND_ANGLE,
+            PARALLEL, FLAT_CHANNEL, DISJOINT_CHANNEL,
+            FIB_RET, FIB_EXT, FIB_CHANNEL,
+            LONG_POS, SHORT_POS, PRICE_RANGE
+        )
+
     companion object {
         fun fromId(id: String): DrawingTool = entries.find { it.id == id } ?: CROSSHAIR
     }
@@ -462,7 +478,9 @@ data class ChartDrawing(
     val fillAlpha: Float = 0.14f,
     val showLabels: Boolean = true,
     val customText: String = "",
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    val extendLeft: Boolean = false,
+    val extendRight: Boolean = false
 )
 
 enum class AlertCondition(val id: String, val label: String, val glyph: String) {
@@ -547,7 +565,8 @@ data class ChartSettings(
     val drawingColorHex: Long = 0xFF2962FFL,
     val bullCandleColorHex: Long = 0xFF089981L,
     val bearCandleColorHex: Long = 0xFFF23645L,
-    val themeMode: AppThemeMode = AppThemeMode.DARK
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val textScale: Float = 1.0f
 )
 
 data class ReplayState(

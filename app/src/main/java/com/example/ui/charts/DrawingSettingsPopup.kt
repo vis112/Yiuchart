@@ -290,6 +290,34 @@ fun DrawingToolSettingsPopup(
                     }
                 }
 
+                // 3b. Extend Left / Right (only for line/ray/channel/fib/position tools)
+                if (drawing.tool.supportsExtendLeft || drawing.tool.supportsExtendRight) {
+                    SectionLabel("EXTEND LINE")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (drawing.tool.supportsExtendLeft) {
+                            StyleChip(
+                                label = "Extend Left",
+                                selected = drawing.extendLeft,
+                                onClick = { onUpdate(drawing.copy(extendLeft = !drawing.extendLeft)) },
+                                modifier = Modifier.weight(1f),
+                                testTag = "tool_settings_extend_left"
+                            )
+                        }
+                        if (drawing.tool.supportsExtendRight) {
+                            StyleChip(
+                                label = "Extend Right",
+                                selected = drawing.extendRight,
+                                onClick = { onUpdate(drawing.copy(extendRight = !drawing.extendRight)) },
+                                modifier = Modifier.weight(1f),
+                                testTag = "tool_settings_extend_right"
+                            )
+                        }
+                    }
+                }
+
                 // 4. Fill Opacity
                 Column {
                     Row(
@@ -447,7 +475,9 @@ fun DrawingToolSettingsPopup(
                                 fillAlpha = 0.14f,
                                 showLabels = true,
                                 customText = "",
-                                locked = false
+                                locked = false,
+                                extendLeft = false,
+                                extendRight = false
                             )
                         )
                     },

@@ -223,6 +223,8 @@ class AlertsAndDrawingsRepository(
         var showLabels = true
         var customText = ""
         var locked = false
+        var extendLeft = false
+        var extendRight = false
         val pts = try {
             val trimmed = pointsJson.trim()
             val arr = if (trimmed.startsWith("{")) {
@@ -232,6 +234,8 @@ class AlertsAndDrawingsRepository(
                 showLabels = root.optBoolean("showLabels", true)
                 customText = root.optString("customText", "")
                 locked = root.optBoolean("locked", false)
+                extendLeft = root.optBoolean("extendLeft", false)
+                extendRight = root.optBoolean("extendRight", false)
                 root.optJSONArray("pts") ?: JSONArray()
             } else {
                 JSONArray(trimmed)
@@ -257,7 +261,9 @@ class AlertsAndDrawingsRepository(
             fillAlpha = fillAlpha,
             showLabels = showLabels,
             customText = customText,
-            locked = locked
+            locked = locked,
+            extendLeft = extendLeft,
+            extendRight = extendRight
         )
     }
 
@@ -279,6 +285,8 @@ class AlertsAndDrawingsRepository(
             put("showLabels", showLabels)
             put("customText", customText)
             put("locked", locked)
+            put("extendLeft", extendLeft)
+            put("extendRight", extendRight)
         }
         return ChartDrawingEntity(
             id = id,

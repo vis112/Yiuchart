@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
@@ -34,12 +35,16 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +83,8 @@ fun MenuScreen(
     feeds: Map<String, FeedState>,
     themeMode: AppThemeMode,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    textScale: Float,
+    onSelectTextScale: (Float) -> Unit,
     onNavigateHome: () -> Unit,
     onNavigateWatchlist: () -> Unit,
     onNavigateCharts: () -> Unit,
@@ -136,52 +143,161 @@ fun MenuScreen(
             }
         }
 
-        // Appearance
-        item { SectionHeader("Appearance") }
+        // Main Settings & Appearance
+        item { SectionHeader("Main Settings · Appearance") }
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(YcCard)
-                    .border(1.dp, YcLine, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text("Theme", color = YcInk, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(YcSurface)
-                        .border(1.dp, YcLine, RoundedCornerShape(10.dp))
-                        .padding(3.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(YcCard)
+                        .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    AppThemeMode.entries.forEach { mode ->
-                        val selected = themeMode == mode
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (selected) YcAccent else Color.Transparent)
-                                .clickable { onSelectThemeMode(mode) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .testTag("menu_theme_${mode.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (mode == AppThemeMode.DARK) Icons.Default.DarkMode else Icons.Default.LightMode,
-                                contentDescription = null,
-                                tint = if (selected) Color.White else YcMuted,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = mode.label,
-                                color = if (selected) Color.White else YcMuted,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                    Text("Theme", color = YcInk, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(YcSurface)
+                            .border(1.dp, YcLine, RoundedCornerShape(10.dp))
+                            .padding(3.dp)
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            val selected = themeMode == mode
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (selected) YcAccent else Color.Transparent)
+                                    .clickable { onSelectThemeMode(mode) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("menu_theme_${mode.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (mode == AppThemeMode.DARK) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                    contentDescription = null,
+                                    tint = if (selected) Color.White else YcMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = mode.label,
+                                    color = if (selected) Color.White else YcMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
+                    }
+                }
+
+                // Text Size Customization
+                val clampedScale = textScale.coerceIn(0.8f, 1.35f)
+                val pct = (clampedScale * 100f).roundToInt()
+                val presets = listOf(
+                    "Small" to 0.85f,
+                    "Normal" to 1.0f,
+                    "Large" to 1.15f,
+                    "XL" to 1.30f
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(YcCard)
+                        .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("menu_text_size_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FormatSize,
+                            contentDescription = null,
+                            tint = YcAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Text Size",
+                            color = YcInk,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "$pct%",
+                            color = YcAccent,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("menu_text_size_pct")
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        presets.forEach { (label, scaleVal) ->
+                            val selected = abs(clampedScale - scaleVal) < 0.03f
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) YcAccent else YcSurface)
+                                    .border(1.dp, if (selected) YcAccent else YcLine, RoundedCornerShape(8.dp))
+                                    .clickable { onSelectTextScale(scaleVal) }
+                                    .padding(vertical = 7.dp)
+                                    .testTag("menu_text_scale_${label.lowercase()}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.White else YcInk,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Slider(
+                        value = clampedScale,
+                        onValueChange = { raw ->
+                            val snapped = ((raw * 20f).roundToInt() / 20f).coerceIn(0.8f, 1.35f)
+                            onSelectTextScale(snapped)
+                        },
+                        valueRange = 0.8f..1.35f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = YcAccent,
+                            activeTrackColor = YcAccent,
+                            inactiveTrackColor = YcLine
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .testTag("menu_text_scale_slider")
+                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(YcSurface)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Preview · BTC/USDT", color = YcMuted, fontSize = 11.sp)
+                        Text("94,250.00 (+2.45%)", color = YcPos, fontFamily = JetBrainsMono, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +38,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CandlestickChart
@@ -94,7 +96,6 @@ import com.example.data.local.WorkspacePreferences
 import com.example.data.network.ExchangeCatalogData
 import com.example.model.AlertHistoryEntry
 import com.example.model.AppThemeMode
-import com.example.model.FeedStatus
 import com.example.ui.charts.ChartsScreen
 import com.example.ui.charts.ChartsViewModel
 import com.example.ui.components.YouChartLogoMark
@@ -112,8 +113,6 @@ import com.example.ui.theme.YcCardElevated
 import com.example.ui.theme.YcInk
 import com.example.ui.theme.YcLine
 import com.example.ui.theme.YcMuted
-import com.example.ui.theme.YcNeg
-import com.example.ui.theme.YcPos
 import com.example.ui.theme.YcSurface
 import com.example.ui.theme.YouChartTheme
 import com.example.ui.watchlist.WatchlistScreen
@@ -186,7 +185,10 @@ class MainActivity : ComponentActivity() {
                 )
                 applySystemBarPolicy(currentFullscreen)
             }
-            YouChartTheme(themeMode = themeMode) {
+            YouChartTheme(
+                themeMode = themeMode,
+                textScale = prefs.settings.textScale
+            ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     YouChartMainShell(app)
                     YouChartSplashOverlay(visible = showSplash)
@@ -336,15 +338,7 @@ private fun YouChartMainShell(app: YouChartApp) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             if (!isChartScreen) {
-                val up = feeds.values.count { it.status == FeedStatus.OK }
-                val err = feeds.values.count { it.status == FeedStatus.ERROR }
-                val dot = when {
-                    feeds.isEmpty() -> YcMuted
-                    up == 0 && err > 0 -> YcNeg
-                    err > 0 -> YcAmber
-                    up > 0 -> YcPos
-                    else -> YcAccent
-                }
+                val isMenuScreen = currentRoute == Routes.MENU
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -353,7 +347,7 @@ private fun YouChartMainShell(app: YouChartApp) {
                         .background(YcBg.copy(alpha = 0.94f))
                         .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .border(0.5.dp, YcLine)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -372,12 +366,36 @@ private fun YouChartMainShell(app: YouChartApp) {
                             letterSpacing = (-0.4).sp
                         )
                     }
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(dot)
-                    )
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isMenuScreen) YcAccent.copy(alpha = 0.16f) else YcSurface)
+                            .border(1.dp, if (isMenuScreen) YcAccent else YcLine, RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (!isMenuScreen) {
+                                    navigateTab(Routes.MENU)
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("header_main_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Main settings",
+                            tint = if (isMenuScreen) YcAccent else YcInk,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Settings",
+                            color = if (isMenuScreen) YcAccent else YcInk,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         },
@@ -464,6 +482,10 @@ private fun YouChartMainShell(app: YouChartApp) {
                         themeMode = chartsState.settings.themeMode,
                         onSelectThemeMode = { mode ->
                             scope.launch { app.settingsDataStore.setThemeMode(mode) }
+                        },
+                        textScale = chartsState.settings.textScale,
+                        onSelectTextScale = { scale ->
+                            scope.launch { app.settingsDataStore.setTextScale(scale) }
                         },
                         onNavigateHome = { navController.navigate(Routes.HOME) },
                         onNavigateWatchlist = { navigateTab(Routes.WATCHLIST) },

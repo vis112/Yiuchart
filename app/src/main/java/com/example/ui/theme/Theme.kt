@@ -8,6 +8,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.example.model.AppThemeMode
 
@@ -71,11 +73,20 @@ val YouChartShapes = Shapes(
 @Composable
 fun YouChartTheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
+    textScale: Float = 1.0f,
     content: @Composable () -> Unit
 ) {
     val palette = if (themeMode == AppThemeMode.WHITE) WhiteYouChartColors else DarkYouChartColors
     val colorScheme = if (themeMode == AppThemeMode.WHITE) YouChartWhiteColorScheme else YouChartDarkColorScheme
-    CompositionLocalProvider(LocalYcColors provides palette) {
+    val baseDensity = LocalDensity.current
+    val scaledDensity = Density(
+        density = baseDensity.density,
+        fontScale = baseDensity.fontScale * textScale.coerceIn(0.8f, 1.35f)
+    )
+    CompositionLocalProvider(
+        LocalYcColors provides palette,
+        LocalDensity provides scaledDensity
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = YouChartTypography,
