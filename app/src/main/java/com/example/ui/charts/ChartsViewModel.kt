@@ -606,9 +606,15 @@ class ChartsViewModel(
     }
 
     fun updateIndicator(updated: IndicatorConfig) {
+        val normalizedMs = updated.marketStructure.copy(
+            internalSwingLength = updated.marketStructure.internalSwingLength.coerceIn(2, 30),
+            externalSwingLength = updated.marketStructure.externalSwingLength.coerceIn(6, 60)
+        )
         val clamped = updated.copy(
-            period = if (updated.type.defaultPeriod > 0) updated.period.coerceIn(1, 500) else 0,
-            period2 = if (updated.type.defaultPeriod2 > 0) updated.period2.coerceIn(1, 500) else 0,
+            period = if (updated.type == IndicatorType.MARKET_STRUCTURE) normalizedMs.internalSwingLength
+            else if (updated.type.defaultPeriod > 0) updated.period.coerceIn(1, 500) else 0,
+            period2 = if (updated.type == IndicatorType.MARKET_STRUCTURE) normalizedMs.externalSwingLength
+            else if (updated.type.defaultPeriod2 > 0) updated.period2.coerceIn(1, 500) else 0,
             period3 = if (updated.type.defaultPeriod3 > 0) updated.period3.coerceIn(1, 500) else 0,
             period4 = if (updated.type.defaultPeriod4 > 0) updated.period4.coerceIn(1, 100) else 0,
             mult = updated.mult.coerceIn(0.001, 50.0),
@@ -619,7 +625,8 @@ class ChartsViewModel(
             lowerLevel = updated.lowerLevel.coerceIn(-1000.0, 1000.0),
             paneHeightRatio = updated.paneHeightRatio.coerceIn(0.08f, 0.72f),
             paneBgAlpha = updated.paneBgAlpha.coerceIn(0f, 0.9f),
-            paneDividerWidthDp = updated.paneDividerWidthDp.coerceIn(0.5f, 4f)
+            paneDividerWidthDp = updated.paneDividerWidthDp.coerceIn(0.5f, 4f),
+            marketStructure = normalizedMs
         )
         val next = uiState.value.indicators.map {
             if (it.id == clamped.id) clamped else it

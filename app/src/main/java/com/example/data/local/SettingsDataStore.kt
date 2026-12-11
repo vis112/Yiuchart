@@ -18,7 +18,10 @@ import com.example.model.IndicatorMaType
 import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
 import com.example.model.LayoutPreset
+import com.example.model.MarketStructureConfig
 import com.example.model.PivotMethod
+import com.example.model.StructureLabelSize
+import com.example.model.StructureLineStyle
 import com.example.model.TimeframeSpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -287,6 +290,9 @@ class SettingsDataStore(private val context: Context) {
                     put("paneAutoScale", ind.paneAutoScale)
                     ind.paneMinValue?.let { put("paneMinValue", it) }
                     ind.paneMaxValue?.let { put("paneMaxValue", it) }
+                    if (ind.type == IndicatorType.MARKET_STRUCTURE) {
+                        put("marketStructure", encodeMarketStructure(ind.marketStructure))
+                    }
                 }
             )
         }
@@ -353,7 +359,8 @@ class SettingsDataStore(private val context: Context) {
                             paneShowLevels = o.optBoolean("paneShowLevels", true),
                             paneAutoScale = o.optBoolean("paneAutoScale", true),
                             paneMinValue = if (o.has("paneMinValue") && !o.isNull("paneMinValue")) o.optDouble("paneMinValue") else null,
-                            paneMaxValue = if (o.has("paneMaxValue") && !o.isNull("paneMaxValue")) o.optDouble("paneMaxValue") else null
+                            paneMaxValue = if (o.has("paneMaxValue") && !o.isNull("paneMaxValue")) o.optDouble("paneMaxValue") else null,
+                            marketStructure = o.optJSONObject("marketStructure")?.let(::parseMarketStructure) ?: MarketStructureConfig()
                         )
                     )
                 }
@@ -361,5 +368,80 @@ class SettingsDataStore(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun encodeMarketStructure(ms: MarketStructureConfig): JSONObject = JSONObject().apply {
+        put("showInternalChoch", ms.showInternalChoch)
+        put("showInternalBos", ms.showInternalBos)
+        put("showInternalHigh", ms.showInternalHigh)
+        put("showInternalLow", ms.showInternalLow)
+        put("internalLineStyle", ms.internalLineStyle.id)
+        put("internalLabelSize", ms.internalLabelSize.id)
+        put("internalBullColorHex", ms.internalBullColorHex)
+        put("internalBearColorHex", ms.internalBearColorHex)
+        put("internalHighColorHex", ms.internalHighColorHex)
+        put("internalLowColorHex", ms.internalLowColorHex)
+        put("internalSwingLength", ms.internalSwingLength)
+        put("showExternalChoch", ms.showExternalChoch)
+        put("showExternalBos", ms.showExternalBos)
+        put("showExternalHigh", ms.showExternalHigh)
+        put("showExternalLow", ms.showExternalLow)
+        put("externalLineStyle", ms.externalLineStyle.id)
+        put("externalLabelSize", ms.externalLabelSize.id)
+        put("externalBullColorHex", ms.externalBullColorHex)
+        put("externalBearColorHex", ms.externalBearColorHex)
+        put("externalHighColorHex", ms.externalHighColorHex)
+        put("externalLowColorHex", ms.externalLowColorHex)
+        put("externalSwingLength", ms.externalSwingLength)
+        put("showWeeklyHigh", ms.showWeeklyHigh)
+        put("showWeeklyLow", ms.showWeeklyLow)
+        put("showMonthlyHigh", ms.showMonthlyHigh)
+        put("showMonthlyLow", ms.showMonthlyLow)
+        put("weeklyLineStyle", ms.weeklyLineStyle.id)
+        put("monthlyLineStyle", ms.monthlyLineStyle.id)
+        put("htfLabelSize", ms.htfLabelSize.id)
+        put("weeklyHighColorHex", ms.weeklyHighColorHex)
+        put("weeklyLowColorHex", ms.weeklyLowColorHex)
+        put("monthlyHighColorHex", ms.monthlyHighColorHex)
+        put("monthlyLowColorHex", ms.monthlyLowColorHex)
+    }
+
+    private fun parseMarketStructure(o: JSONObject): MarketStructureConfig {
+        val d = MarketStructureConfig()
+        return MarketStructureConfig(
+            showInternalChoch = o.optBoolean("showInternalChoch", d.showInternalChoch),
+            showInternalBos = o.optBoolean("showInternalBos", d.showInternalBos),
+            showInternalHigh = o.optBoolean("showInternalHigh", d.showInternalHigh),
+            showInternalLow = o.optBoolean("showInternalLow", d.showInternalLow),
+            internalLineStyle = StructureLineStyle.fromId(o.optString("internalLineStyle", d.internalLineStyle.id)),
+            internalLabelSize = StructureLabelSize.fromId(o.optString("internalLabelSize", d.internalLabelSize.id)),
+            internalBullColorHex = if (o.has("internalBullColorHex")) o.optLong("internalBullColorHex") else d.internalBullColorHex,
+            internalBearColorHex = if (o.has("internalBearColorHex")) o.optLong("internalBearColorHex") else d.internalBearColorHex,
+            internalHighColorHex = if (o.has("internalHighColorHex")) o.optLong("internalHighColorHex") else d.internalHighColorHex,
+            internalLowColorHex = if (o.has("internalLowColorHex")) o.optLong("internalLowColorHex") else d.internalLowColorHex,
+            internalSwingLength = o.optInt("internalSwingLength", d.internalSwingLength).coerceIn(2, 30),
+            showExternalChoch = o.optBoolean("showExternalChoch", d.showExternalChoch),
+            showExternalBos = o.optBoolean("showExternalBos", d.showExternalBos),
+            showExternalHigh = o.optBoolean("showExternalHigh", d.showExternalHigh),
+            showExternalLow = o.optBoolean("showExternalLow", d.showExternalLow),
+            externalLineStyle = StructureLineStyle.fromId(o.optString("externalLineStyle", d.externalLineStyle.id)),
+            externalLabelSize = StructureLabelSize.fromId(o.optString("externalLabelSize", d.externalLabelSize.id)),
+            externalBullColorHex = if (o.has("externalBullColorHex")) o.optLong("externalBullColorHex") else d.externalBullColorHex,
+            externalBearColorHex = if (o.has("externalBearColorHex")) o.optLong("externalBearColorHex") else d.externalBearColorHex,
+            externalHighColorHex = if (o.has("externalHighColorHex")) o.optLong("externalHighColorHex") else d.externalHighColorHex,
+            externalLowColorHex = if (o.has("externalLowColorHex")) o.optLong("externalLowColorHex") else d.externalLowColorHex,
+            externalSwingLength = o.optInt("externalSwingLength", d.externalSwingLength).coerceIn(6, 60),
+            showWeeklyHigh = o.optBoolean("showWeeklyHigh", d.showWeeklyHigh),
+            showWeeklyLow = o.optBoolean("showWeeklyLow", d.showWeeklyLow),
+            showMonthlyHigh = o.optBoolean("showMonthlyHigh", d.showMonthlyHigh),
+            showMonthlyLow = o.optBoolean("showMonthlyLow", d.showMonthlyLow),
+            weeklyLineStyle = StructureLineStyle.fromId(o.optString("weeklyLineStyle", d.weeklyLineStyle.id)),
+            monthlyLineStyle = StructureLineStyle.fromId(o.optString("monthlyLineStyle", d.monthlyLineStyle.id)),
+            htfLabelSize = StructureLabelSize.fromId(o.optString("htfLabelSize", d.htfLabelSize.id)),
+            weeklyHighColorHex = if (o.has("weeklyHighColorHex")) o.optLong("weeklyHighColorHex") else d.weeklyHighColorHex,
+            weeklyLowColorHex = if (o.has("weeklyLowColorHex")) o.optLong("weeklyLowColorHex") else d.weeklyLowColorHex,
+            monthlyHighColorHex = if (o.has("monthlyHighColorHex")) o.optLong("monthlyHighColorHex") else d.monthlyHighColorHex,
+            monthlyLowColorHex = if (o.has("monthlyLowColorHex")) o.optLong("monthlyLowColorHex") else d.monthlyLowColorHex
+        )
     }
 }

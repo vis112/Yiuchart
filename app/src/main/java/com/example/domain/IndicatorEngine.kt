@@ -475,6 +475,11 @@ object IndicatorEngine {
         val p = config.period.coerceAtLeast(1)
 
         val raw = when (config.type) {
+            IndicatorType.MARKET_STRUCTURE -> {
+                val msResult = MarketStructureEngine.compute(candles, config.marketStructure)
+                ComputedIndicator(config, emptyList(), marketStructure = msResult)
+            }
+
             IndicatorType.SMA -> {
                 val line = sma(src, p)
                 ComputedIndicator(

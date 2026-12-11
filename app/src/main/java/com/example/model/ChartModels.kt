@@ -1,6 +1,7 @@
 package com.example.model
 
 enum class IndicatorCategory(val label: String) {
+    YOUCHART("YouChart"),
     TREND("Trend & MAs"),
     VOLATILITY("Volatility & Channels"),
     MOMENTUM("Momentum & Oscillators"),
@@ -125,7 +126,22 @@ enum class IndicatorType(
     CMF("cmf", "Chaikin Money Flow", "CMF", IndicatorCategory.VOLUME, false, "Volume-weighted accumulation/distribution (-1 to +1)", 20, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L),
     MFI("mfi", "Money Flow Index", "MFI", IndicatorCategory.VOLUME, false, "Volume-weighted RSI (0–100)", 14, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L),
     OBV("obv", "On-Balance Volume", "OBV", IndicatorCategory.VOLUME, false, "Cumulative directional volume flow", 0, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
-    CVD("cvd", "Cumulative Volume Delta", "CVD", IndicatorCategory.VOLUME, false, "Estimated net buying vs selling volume delta", 0, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L);
+    CVD("cvd", "Cumulative Volume Delta", "CVD", IndicatorCategory.VOLUME, false, "Estimated net buying vs selling volume delta", 0, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L),
+
+    // --- YouChart Indicators (Overlays) ---
+    MARKET_STRUCTURE(
+        id = "market_structure",
+        fullName = "YouChart Market Structure",
+        shortName = "Market Structure",
+        category = IndicatorCategory.YOUCHART,
+        overlay = true,
+        description = "Internal & External BOS/CHoCH, High/Low & Weekly/Monthly levels",
+        defaultPeriod = 5,
+        defaultPeriod2 = 20,
+        primaryColorHex = 0xFF2962FFL,
+        secondaryColorHex = 0xFF089981L,
+        tertiaryColorHex = 0xFFF23645L
+    );
 
     val supportsSource: Boolean
         get() = this in setOf(
@@ -189,6 +205,7 @@ enum class IndicatorType(
                 listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL)
             ATR, BBW, OBV ->
                 listOf(CrossoverMode.OFF, CrossoverMode.MA)
+            MARKET_STRUCTURE -> emptyList()
         }
 
     fun defaultSource(): IndicatorSource = when (this) {
@@ -291,9 +308,13 @@ data class IndicatorConfig(
     val paneShowLevels: Boolean = true,
     val paneAutoScale: Boolean = true,
     val paneMinValue: Double? = null,
-    val paneMaxValue: Double? = null
+    val paneMaxValue: Double? = null,
+    val marketStructure: MarketStructureConfig = MarketStructureConfig()
 ) {
     fun displayLabel(): String {
+        if (type == IndicatorType.MARKET_STRUCTURE) {
+            return "${type.shortName} (${marketStructure.internalSwingLength}/${marketStructure.externalSwingLength})"
+        }
         val base = when (type) {
             IndicatorType.VWAP, IndicatorType.OBV, IndicatorType.CVD -> type.shortName
             IndicatorType.VOLUME -> if (showSecondary) "${type.shortName} $period" else type.shortName
@@ -342,7 +363,8 @@ data class ComputedIndicator(
     val lines: List<IndicatorLine>,
     val levels: List<Double> = emptyList(),
     val rangeMin: Double? = null,
-    val rangeMax: Double? = null
+    val rangeMax: Double? = null,
+    val marketStructure: MarketStructureResult? = null
 )
 
 enum class DrawingCategory(val label: String) {

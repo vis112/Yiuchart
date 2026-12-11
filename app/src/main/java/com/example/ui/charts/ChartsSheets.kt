@@ -87,6 +87,7 @@ import com.example.model.IndicatorConfig
 import com.example.model.IndicatorMaType
 import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
+import com.example.model.MarketStructureConfig
 import com.example.model.PivotMethod
 import com.example.model.ReplayState
 import com.example.ui.components.FilterChipPill
@@ -226,7 +227,12 @@ fun IndicatorsSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(cfg.displayLabel(), color = YcInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 Text(
-                                    text = (if (cfg.type.overlay) "Price overlay" else "Oscillator pane") + " · Tap for Source, Levels & Crossovers",
+                                    text = when {
+                                        cfg.type == IndicatorType.MARKET_STRUCTURE ->
+                                            "Price overlay · Tap for Internal, External & Weekly/Monthly controls"
+                                        cfg.type.overlay -> "Price overlay · Tap for Source, Levels & Crossovers"
+                                        else -> "Oscillator pane · Tap for Source, Levels & Crossovers"
+                                    },
                                     color = YcMuted,
                                     fontSize = 10.5.sp
                                 )
@@ -395,6 +401,7 @@ fun IndicatorSettingsDialog(
     var secondaryColorHex by remember(config.id) { mutableStateOf(config.secondaryColorHex) }
     var tertiaryColorHex by remember(config.id) { mutableStateOf(config.tertiaryColorHex) }
     var visible by remember(config.id) { mutableStateOf(config.visible) }
+    var msConfig by remember(config.id) { mutableStateOf(config.marketStructure) }
 
     val showMult = type in setOf(
         IndicatorType.SUPERTREND,
@@ -518,6 +525,7 @@ fun IndicatorSettingsDialog(
                         secondaryColorHex = type.secondaryColorHex
                         tertiaryColorHex = type.tertiaryColorHex
                         visible = true
+                        msConfig = MarketStructureConfig()
                     },
                     modifier = Modifier.testTag("indicator_settings_reset")
                 ) {
@@ -532,6 +540,12 @@ fun IndicatorSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
+                if (type == IndicatorType.MARKET_STRUCTURE) {
+                    MarketStructureSettingsContent(
+                        config = msConfig,
+                        onChange = { msConfig = it }
+                    )
+                } else {
                 if (showPivotMethod) {
                     Text("PIVOT METHOD", color = YcMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(
@@ -834,6 +848,7 @@ fun IndicatorSettingsDialog(
                         Text("Pane Height, Scale & Appearance", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
+                }
 
                 SettingToggleRow("Visible on chart", visible) { visible = it }
             }
@@ -851,40 +866,51 @@ fun IndicatorSettingsDialog(
                 }
                 Button(
                     onClick = {
-                        val p1 = p1Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period
-                        val p2 = p2Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period2
-                        val p3 = p3Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period3
-                        val p4 = p4Text.toIntOrNull()?.coerceIn(1, 100) ?: config.period4
-                        val mult = multText.toDoubleOrNull()?.coerceIn(0.001, 50.0) ?: config.mult
-                        val mult2 = mult2Text.toDoubleOrNull()?.coerceIn(0.05, 0.60) ?: config.mult2
-                        val crossP = crossPeriodText.toIntOrNull()?.coerceIn(1, 500) ?: config.crossoverPeriod
-                        val upper = upperText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.upperLevel
-                        val mid = midText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.midLevel
-                        val lower = lowerText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.lowerLevel
-                        onSave(
-                            config.copy(
-                                period = if (showPeriod1) p1 else config.period,
-                                period2 = if (showPeriod2) p2 else config.period2,
-                                period3 = if (showPeriod3) p3 else config.period3,
-                                period4 = if (showPeriod4) p4 else config.period4,
-                                mult = if (showMult) mult else config.mult,
-                                mult2 = if (showMult2) mult2 else config.mult2,
-                                visible = visible,
-                                source = if (type.supportsSource) selectedSource else config.source,
-                                crossoverMode = if (supportedCrossovers.isNotEmpty()) selectedCrossover else CrossoverMode.OFF,
-                                crossoverPeriod = crossP,
-                                crossoverMaType = crossMaType,
-                                maType = selectedMaType,
-                                upperLevel = upper,
-                                midLevel = mid,
-                                lowerLevel = lower,
-                                showSecondary = showSecondary,
-                                pivotMethod = pivotMethod,
-                                lineColorHex = lineColorHex,
-                                secondaryColorHex = secondaryColorHex,
-                                tertiaryColorHex = tertiaryColorHex
+                        if (type == IndicatorType.MARKET_STRUCTURE) {
+                            onSave(
+                                config.copy(
+                                    period = msConfig.internalSwingLength,
+                                    period2 = msConfig.externalSwingLength,
+                                    visible = visible,
+                                    marketStructure = msConfig
+                                )
                             )
-                        )
+                        } else {
+                            val p1 = p1Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period
+                            val p2 = p2Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period2
+                            val p3 = p3Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period3
+                            val p4 = p4Text.toIntOrNull()?.coerceIn(1, 100) ?: config.period4
+                            val mult = multText.toDoubleOrNull()?.coerceIn(0.001, 50.0) ?: config.mult
+                            val mult2 = mult2Text.toDoubleOrNull()?.coerceIn(0.05, 0.60) ?: config.mult2
+                            val crossP = crossPeriodText.toIntOrNull()?.coerceIn(1, 500) ?: config.crossoverPeriod
+                            val upper = upperText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.upperLevel
+                            val mid = midText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.midLevel
+                            val lower = lowerText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.lowerLevel
+                            onSave(
+                                config.copy(
+                                    period = if (showPeriod1) p1 else config.period,
+                                    period2 = if (showPeriod2) p2 else config.period2,
+                                    period3 = if (showPeriod3) p3 else config.period3,
+                                    period4 = if (showPeriod4) p4 else config.period4,
+                                    mult = if (showMult) mult else config.mult,
+                                    mult2 = if (showMult2) mult2 else config.mult2,
+                                    visible = visible,
+                                    source = if (type.supportsSource) selectedSource else config.source,
+                                    crossoverMode = if (supportedCrossovers.isNotEmpty()) selectedCrossover else CrossoverMode.OFF,
+                                    crossoverPeriod = crossP,
+                                    crossoverMaType = crossMaType,
+                                    maType = selectedMaType,
+                                    upperLevel = upper,
+                                    midLevel = mid,
+                                    lowerLevel = lower,
+                                    showSecondary = showSecondary,
+                                    pivotMethod = pivotMethod,
+                                    lineColorHex = lineColorHex,
+                                    secondaryColorHex = secondaryColorHex,
+                                    tertiaryColorHex = tertiaryColorHex
+                                )
+                            )
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = YcAccent, contentColor = Color.White),
                     modifier = Modifier.testTag("indicator_settings_save")
@@ -937,7 +963,7 @@ private fun crossoverOptionLabel(type: IndicatorType, mode: CrossoverMode): Stri
 }
 
 @Composable
-private fun IntParameterRow(
+internal fun IntParameterRow(
     label: String,
     valueText: String,
     onValueChange: (String) -> Unit,
@@ -1510,7 +1536,7 @@ private fun CandlePreviewBox(bullColor: Color, bearColor: Color) {
 }
 
 @Composable
-private fun CandleSwatchRow(
+internal fun CandleSwatchRow(
     label: String,
     selectedHex: Long,
     testTagPrefix: String,
@@ -1557,7 +1583,7 @@ private fun CandleSwatchRow(
 }
 
 @Composable
-private fun SettingToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier

@@ -1545,6 +1545,25 @@ fun ChartCanvas(
                 // 4. Overlay Indicators
                 for (ind in overlays) {
                     if (!ind.config.visible) continue
+                    val ms = ind.marketStructure
+                    if (ms != null) {
+                        drawMarketStructureOverlay(
+                            result = ms,
+                            config = ind.config.marketStructure,
+                            decimals = decimals,
+                            compactMode = compactMode,
+                            loIdx = loIdx,
+                            hiIdx = hiIdx,
+                            plotW = plotW,
+                            mainH = mainH,
+                            palette = palette,
+                            textMeasurer = textMeasurer,
+                            textCache = textCache,
+                            xOf = ::xOf,
+                            yOf = ::yOf
+                        )
+                        continue
+                    }
                     for (line in ind.lines) {
                         val lineCol = Color(line.colorHex)
                         if (line.markerType != IndicatorMarkerType.NONE) {
