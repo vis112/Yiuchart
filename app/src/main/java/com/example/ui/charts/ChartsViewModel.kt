@@ -159,6 +159,7 @@ class ChartsViewModel(
     private var replayJob: Job? = null
     private var pollJob: Job? = null
     private var historyLoadGeneration = 0L
+    private var lastSignature: PaneLoadSignature? = null
     private val paneSignatures = ConcurrentHashMap<Int, String>()
     private val indicatorCache = ConcurrentHashMap<Int, Pair<IndicatorCacheKey, List<ComputedIndicator>>>()
 
@@ -279,9 +280,28 @@ class ChartsViewModel(
                 }
                 .distinctUntilChanged()
                 .collect { sig ->
+                    lastSignature = sig
                     loadAllPanes(sig)
                     startLiveCandlePolling(sig)
                 }
+        }
+    }
+
+    fun reloadChart() {
+        val cur = uiState.value
+        val sig = lastSignature ?: PaneLoadSignature(
+            paneCount = cur.panes.size,
+            keys = cur.panes.map { it.instrument.key },
+            tfs = cur.panes.map { it.timeframe.id }
+        )
+        val feedIds = sig.keys.mapNotNull { marketRepo.getInstrument(it)?.feedId }.distinct()
+        if (feedIds.isNotEmpty()) {
+            marketRepo.refreshFeeds(feedIds)
+        }
+        indicatorCache.clear()
+        viewModelScope.launch {
+            loadAllPanes(sig)
+            startLiveCandlePolling(sig)
         }
     }
 

@@ -1,13 +1,23 @@
 package com.example.ui.charts
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.view.PixelCopy
 import android.view.View
+import android.view.Window
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,7 +49,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -54,29 +66,225 @@ import com.example.ui.theme.YcInk
 import com.example.ui.theme.YcLine
 import com.example.ui.theme.YcMuted
 import com.example.ui.theme.YcSurface
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 object ChartCaptureHelper {
 
-    fun captureChartBounds(view: View, bounds: Rect?): Bitmap? {
+    suspend fun captureChartBounds(
+        view: View,
+        bounds: Rect?,
+        isDarkTheme: Boolean = true,
+        chartLayer: GraphicsLayer? = null
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && view.isAttachedToWindow) {
+            val window = view.context.findWindow()
+            if (window != null) {
+                val pixelCopyBitmap = captureWithPixelCopy(window, view, bounds, isDarkTheme)
+                if (pixelCopyBitmap != null) {
+                    return pixelCopyBitmap
+                }
+            }
+        }
+
+        if (chartLayer != null) {
+            try {
+                val layerBitmap = chartLayer.toImageBitmap().asAndroidBitmap()
+                if (layerBitmap.width >= 16 && layerBitmap.height >= 16) {
+                    return applyYouChartWatermark(layerBitmap, isDarkTheme)
+                }
+            } catch (_: Exception) {
+                // Fall through to legacy fallback on pre-O devices if layer snapshot fails
+            }
+        }
+
         return try {
             val full = view.drawToBitmap()
-            if (bounds == null || bounds.width < 16f || bounds.height < 16f) {
-                return full
+            val cropped = if (bounds == null || bounds.width < 16f || bounds.height < 16f) {
+                full
+            } else {
+                val left = bounds.left.roundToInt().coerceIn(0, (full.width - 2).coerceAtLeast(0))
+                val top = bounds.top.roundToInt().coerceIn(0, (full.height - 2).coerceAtLeast(0))
+                val width = bounds.width.roundToInt().coerceIn(1, full.width - left)
+                val height = bounds.height.roundToInt().coerceIn(1, full.height - top)
+                Bitmap.createBitmap(full, left, top, width, height)
             }
-            val left = bounds.left.roundToInt().coerceIn(0, (full.width - 2).coerceAtLeast(0))
-            val top = bounds.top.roundToInt().coerceIn(0, (full.height - 2).coerceAtLeast(0))
-            val width = bounds.width.roundToInt().coerceIn(1, full.width - left)
-            val height = bounds.height.roundToInt().coerceIn(1, full.height - top)
-            Bitmap.createBitmap(full, left, top, width, height)
+            applyYouChartWatermark(cropped, isDarkTheme)
         } catch (_: Exception) {
             null
         }
+    }
+
+    private suspend fun captureWithPixelCopy(
+        window: Window,
+        view: View,
+        bounds: Rect?,
+        isDarkTheme: Boolean
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        if (view.width < 16 || view.height < 16) return null
+
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val decorW = window.decorView.width.takeIf { it > 1 } ?: (loc[0] + view.width)
+        val decorH = window.decorView.height.takeIf { it > 1 } ?: (loc[1] + view.height)
+
+        val srcRect = if (bounds == null || bounds.width < 16f || bounds.height < 16f) {
+            val left = loc[0].coerceIn(0, (decorW - 2).coerceAtLeast(0))
+            val top = loc[1].coerceIn(0, (decorH - 2).coerceAtLeast(0))
+            val right = (loc[0] + view.width).coerceIn(left + 1, decorW.coerceAtLeast(left + 1))
+            val bottom = (loc[1] + view.height).coerceIn(top + 1, decorH.coerceAtLeast(top + 1))
+            android.graphics.Rect(left, top, right, bottom)
+        } else {
+            val left = (loc[0] + bounds.left.roundToInt()).coerceIn(0, (decorW - 2).coerceAtLeast(0))
+            val top = (loc[1] + bounds.top.roundToInt()).coerceIn(0, (decorH - 2).coerceAtLeast(0))
+            val right = (loc[0] + bounds.right.roundToInt()).coerceIn(left + 1, decorW.coerceAtLeast(left + 1))
+            val bottom = (loc[1] + bounds.bottom.roundToInt()).coerceIn(top + 1, decorH.coerceAtLeast(top + 1))
+            android.graphics.Rect(left, top, right, bottom)
+        }
+
+        if (srcRect.width() < 16 || srcRect.height() < 16) return null
+
+        val dest = Bitmap.createBitmap(srcRect.width(), srcRect.height(), Bitmap.Config.ARGB_8888)
+        return suspendCancellableCoroutine { cont ->
+            try {
+                PixelCopy.request(
+                    window,
+                    srcRect,
+                    dest,
+                    { copyResult ->
+                        if (!cont.isActive) {
+                            if (!dest.isRecycled) dest.recycle()
+                            return@request
+                        }
+                        if (copyResult == PixelCopy.SUCCESS) {
+                            cont.resume(applyYouChartWatermark(dest, isDarkTheme))
+                        } else {
+                            if (!dest.isRecycled) dest.recycle()
+                            cont.resume(null)
+                        }
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+            } catch (_: Exception) {
+                if (!dest.isRecycled) dest.recycle()
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
+    private tailrec fun Context.findWindow(): Window? = when (this) {
+        is Activity -> window
+        is ContextWrapper -> baseContext.findWindow()
+        else -> null
+    }
+
+    private fun applyYouChartWatermark(source: Bitmap, isDarkTheme: Boolean): Bitmap {
+        val result = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
+            source
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, true)
+        }
+        val w = result.width.toFloat()
+        val h = result.height.toFloat()
+        if (w < 80f || h < 60f) return result
+
+        val canvas = Canvas(result)
+        val scale = (min(w, h) / 360f).coerceIn(1.0f, 3.5f)
+
+        // Subtle center-plot YouChart background watermark
+        val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isDarkTheme) {
+                android.graphics.Color.argb(26, 255, 255, 255)
+            } else {
+                android.graphics.Color.argb(24, 15, 23, 42)
+            }
+            textSize = 34f * scale
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0.05f
+        }
+        val centerMetrics = centerPaint.fontMetrics
+        val centerX = w * 0.44f
+        val centerY = h * 0.47f - (centerMetrics.ascent + centerMetrics.descent) * 0.5f
+        canvas.drawText("YouChart", centerX, centerY, centerPaint)
+
+        // Crisp bottom-left branded YouChart watermark pill above time axis
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isDarkTheme) {
+                android.graphics.Color.argb(235, 235, 241, 250)
+            } else {
+                android.graphics.Color.argb(235, 15, 23, 42)
+            }
+            textSize = 11.5f * scale
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val label = "YouChart"
+        val textW = textPaint.measureText(label)
+        val fm = textPaint.fontMetrics
+        val textH = fm.descent - fm.ascent
+
+        val padH = 8f * scale
+        val padV = 4.5f * scale
+        val iconW = 10.4f * scale
+        val iconGap = 5.5f * scale
+        val pillW = padH * 2f + iconW + iconGap + textW
+        val pillH = textH + padV * 2f
+
+        val left = (10f * scale).coerceAtMost((w - pillW - 6f * scale).coerceAtLeast(4f))
+        val bottom = (h - 28f * scale).coerceIn(pillH + 4f * scale, h - 4f * scale)
+        val top = bottom - pillH
+        val pillRect = RectF(left, top, left + pillW, bottom)
+        val cornerR = 6f * scale
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isDarkTheme) {
+                android.graphics.Color.argb(205, 18, 24, 36)
+            } else {
+                android.graphics.Color.argb(215, 255, 255, 255)
+            }
+            style = Paint.Style.FILL
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(145, 41, 98, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * scale
+        }
+        canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
+        canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
+
+        val glyphLeft = left + padH
+        val glyphCenterY = (top + bottom) * 0.5f
+        val barW = 2.4f * scale
+        val barGap = 1.6f * scale
+        val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(41, 98, 255) }
+        val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(8, 153, 129) }
+
+        canvas.drawRoundRect(
+            RectF(glyphLeft, glyphCenterY - 1.5f * scale, glyphLeft + barW, glyphCenterY + 4.5f * scale),
+            1f * scale, 1f * scale, bluePaint
+        )
+        canvas.drawRoundRect(
+            RectF(glyphLeft + barW + barGap, glyphCenterY - 4.8f * scale, glyphLeft + barW * 2f + barGap, glyphCenterY + 4.5f * scale),
+            1f * scale, 1f * scale, greenPaint
+        )
+        canvas.drawRoundRect(
+            RectF(glyphLeft + (barW + barGap) * 2f, glyphCenterY - 3.0f * scale, glyphLeft + barW * 3f + barGap * 2f, glyphCenterY + 4.5f * scale),
+            1f * scale, 1f * scale, bluePaint
+        )
+
+        val textX = glyphLeft + iconW + iconGap
+        val textY = glyphCenterY - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(label, textX, textY, textPaint)
+
+        return result
     }
 
     fun saveSnapshotToGallery(context: Context, bitmap: Bitmap, symbolLabel: String): Boolean {

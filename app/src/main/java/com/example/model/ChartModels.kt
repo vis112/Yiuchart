@@ -112,7 +112,7 @@ enum class IndicatorType(
     WILLR("willr", "Williams %R", "%R", IndicatorCategory.MOMENTUM, false, "Overbought/oversold oscillator (-100 to 0)", 14, primaryColorHex = 0xFFEC407AL, secondaryColorHex = 0xFFF5A524L),
     ROC("roc", "Rate of Change", "ROC", IndicatorCategory.MOMENTUM, false, "Percentage price change over N bars", 12, primaryColorHex = 0xFF2962FFL, secondaryColorHex = 0xFFF5A524L),
     MOM("mom", "Momentum", "Mom", IndicatorCategory.MOMENTUM, false, "Net price difference over N bars", 10, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF2962FFL),
-    AO("ao", "Awesome Oscillator", "AO", IndicatorCategory.MOMENTUM, false, "34-bar vs 5-bar median price SMA histogram", 5, 34, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L),
+    AO("ao", "Awesome Oscillator", "AO", IndicatorCategory.MOMENTUM, false, "34-bar vs 5-bar median price SMA histogram", 5, 34, primaryColorHex = 0xFF089981L, secondaryColorHex = 0xFFF5A524L, tertiaryColorHex = 0xFFF23645L),
     TRIX("trix", "TRIX", "TRIX", IndicatorCategory.MOMENTUM, false, "1-bar ROC of triple-smoothed EMA", 15, primaryColorHex = 0xFF26C6DAL, secondaryColorHex = 0xFFF5A524L),
     UO("uo", "Ultimate Oscillator", "UO", IndicatorCategory.MOMENTUM, false, "Multi-timeframe weighted buying pressure (7/14/28)", 7, 14, 28, primaryColorHex = 0xFFAB47BCL, secondaryColorHex = 0xFFF5A524L),
     ADX("adx", "ADX / DMI", "ADX", IndicatorCategory.TREND, false, "Average Directional Index with +DI and -DI", 14, primaryColorHex = 0xFFF5A524L, secondaryColorHex = 0xFF089981L, tertiaryColorHex = 0xFFF23645L),

@@ -967,8 +967,21 @@ object IndicatorEngine {
 
             IndicatorType.MACD -> {
                 val m = macd(src, p, config.period2.coerceAtLeast(p + 1), config.period3.coerceAtLeast(1), config.maType)
+                val growAboveColor = config.tertiaryColorHex
+                val fallAboveColor = blendTowardsWhite(growAboveColor, 0.52f)
+                val fallBelowColor = 0xFFF23645L
+                val growBelowColor = blendTowardsWhite(fallBelowColor, 0.52f)
+                val histBarColors = m.hist.indices.map { i ->
+                    val cur = m.hist[i]
+                    val prev = if (i > 0) m.hist[i - 1] else null
+                    when {
+                        cur == null -> growAboveColor
+                        cur >= 0.0 -> if (prev == null || cur > prev) growAboveColor else fallAboveColor
+                        else -> if (prev != null && cur > prev) growBelowColor else fallBelowColor
+                    }
+                }
                 val base = listOf(
-                    IndicatorLine("Hist", m.hist, config.tertiaryColorHex, isHistogram = true),
+                    IndicatorLine("Hist", m.hist, growAboveColor, isHistogram = true, barColorHexes = histBarColors),
                     IndicatorLine("MACD", m.macd, config.lineColorHex),
                     IndicatorLine("Signal", m.signal, config.secondaryColorHex)
                 )
@@ -1155,7 +1168,27 @@ object IndicatorEngine {
                     val f = sFast[i]; val s = sSlow[i]
                     if (f != null && s != null) f - s else null
                 }
-                val base = listOf(IndicatorLine("AO", ao, config.lineColorHex, isHistogram = true))
+                val growColor = config.lineColorHex
+                val fallColor = if (config.tertiaryColorHex == IndicatorType.AO.primaryColorHex &&
+                    config.lineColorHex == IndicatorType.AO.primaryColorHex
+                ) {
+                    0xFFF23645L
+                } else {
+                    config.tertiaryColorHex
+                }
+                val aoBarColors = ao.indices.map { i ->
+                    val cur = ao[i]
+                    val prev = if (i > 0) ao[i - 1] else null
+                    when {
+                        cur == null -> growColor
+                        prev == null -> if (cur >= 0.0) growColor else fallColor
+                        cur > prev -> growColor
+                        else -> fallColor
+                    }
+                }
+                val base = listOf(
+                    IndicatorLine("AO", ao, growColor, isHistogram = true, barColorHexes = aoBarColors)
+                )
                 val lines = when (config.crossoverMode) {
                     CrossoverMode.MA -> withOscillatorMaCrossover(base, ao, config)
                     CrossoverMode.SIGNAL -> base + buildLevelCrossoverLines(ao, 0.0)
@@ -1523,6 +1556,17 @@ object IndicatorEngine {
             rangeMin = if (hasCustomRange) config.paneMinValue else raw.rangeMin,
             rangeMax = if (hasCustomRange) config.paneMaxValue else raw.rangeMax
         )
+    }
+
+    private fun blendTowardsWhite(hex: Long, factor: Float): Long {
+        val f = factor.coerceIn(0f, 1f)
+        val r = ((hex ushr 16) and 0xFF).toInt()
+        val g = ((hex ushr 8) and 0xFF).toInt()
+        val b = (hex and 0xFF).toInt()
+        val nr = (r + ((255 - r) * f)).roundToInt().coerceIn(0, 255)
+        val ng = (g + ((255 - g) * f)).roundToInt().coerceIn(0, 255)
+        val nb = (b + ((255 - b) * f)).roundToInt().coerceIn(0, 255)
+        return 0xFF000000L or (nr.toLong() shl 16) or (ng.toLong() shl 8) or nb.toLong()
     }
 
     /** On-device technical signal scanner across watchlist symbols. */

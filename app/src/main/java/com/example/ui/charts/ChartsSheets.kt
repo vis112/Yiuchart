@@ -471,7 +471,7 @@ fun IndicatorSettingsDialog(
         IndicatorType.TRIPLE_SMA, IndicatorType.TRIPLE_EMA, IndicatorType.TRIPLE_MA,
         IndicatorType.ICHIMOKU, IndicatorType.PIVOTS, IndicatorType.BB,
         IndicatorType.KELTNER, IndicatorType.DONCHIAN, IndicatorType.ENVELOPE,
-        IndicatorType.VWAP, IndicatorType.MACD, IndicatorType.ADX, IndicatorType.VOLUME
+        IndicatorType.VWAP, IndicatorType.MACD, IndicatorType.AO, IndicatorType.ADX, IndicatorType.VOLUME
     )
 
     AlertDialog(
@@ -788,6 +788,7 @@ fun IndicatorSettingsDialog(
                         IndicatorType.SUPERTREND -> "Bullish Stop"
                         IndicatorType.PIVOTS -> "Pivot (P)"
                         IndicatorType.VOLUME -> "Up Volume Bar"
+                        IndicatorType.AO -> "Growing Bar"
                         else -> "Primary Line"
                     },
                     selectedHex = lineColorHex,
@@ -826,6 +827,7 @@ fun IndicatorSettingsDialog(
                             IndicatorType.MACD -> "Histogram"
                             IndicatorType.PIVOTS -> "Support (S1)"
                             IndicatorType.VOLUME -> "Down Volume Bar"
+                            IndicatorType.AO -> "Falling Bar"
                             else -> "Third Line"
                         },
                         selectedHex = tertiaryColorHex,

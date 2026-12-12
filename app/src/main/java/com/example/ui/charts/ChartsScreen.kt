@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -54,13 +55,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -97,6 +102,7 @@ import com.example.ui.theme.YcNeg
 import com.example.ui.theme.YcPos
 import com.example.ui.theme.YcSurface
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -130,13 +136,14 @@ fun ChartsScreen(
     var alertDialogPrice by remember { mutableStateOf<Double?>(null) }
     var showCreateAlertDialog by remember { mutableStateOf(false) }
     var editingAlert by remember { mutableStateOf<PriceAlert?>(null) }
-    var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
+    var editingIndicatorId by remember { mutableStateOf<String?>(null) }
     var customizingPaneIndicatorId by remember { mutableStateOf<String?>(null) }
+    val isDarkTheme = LocalYcColors.current.isDark
 
     // Innermost BackHandler inside NavHost's Charts destination so edge-swipe never navigates back to Watchlist
     BackHandler(enabled = true) {
         when {
-            editingIndicator != null -> editingIndicator = null
+            editingIndicatorId != null -> editingIndicatorId = null
             customizingPaneIndicatorId != null -> customizingPaneIndicatorId = null
             editingDrawingId != null -> editingDrawingId = null
             showDrawingPrefsPopup -> showDrawingPrefsPopup = false
@@ -159,6 +166,8 @@ fun ChartsScreen(
         }
     }
 
+    val coroutineScope = rememberCoroutineScope()
+    val chartGraphicsLayer = rememberGraphicsLayer()
     var chartCaptureBounds by remember { mutableStateOf<Rect?>(null) }
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
@@ -326,15 +335,39 @@ fun ChartsScreen(
                 }
             }
 
-            if (state.loadingCandles) {
-                CircularProgressIndicator(modifier = Modifier.size(13.dp), color = YcAccent, strokeWidth = 2.dp)
-                Spacer(Modifier.width(2.dp))
+            // Reload Chart Button (shows spinner while loading)
+            IconButton(
+                onClick = { viewModel.reloadChart() },
+                enabled = !state.loadingCandles,
+                modifier = Modifier.size(topIconBtnSize).testTag("chart_reload_button")
+            ) {
+                if (state.loadingCandles) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = YcAccent,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "Reload chart",
+                        tint = YcMuted,
+                        modifier = Modifier.size(topIconGlyphSize)
+                    )
+                }
             }
 
             // Camera Screenshot Button
             IconButton(
                 onClick = {
-                    capturedBitmap = ChartCaptureHelper.captureChartBounds(rootView, chartCaptureBounds)
+                    coroutineScope.launch {
+                        capturedBitmap = ChartCaptureHelper.captureChartBounds(
+                            view = rootView,
+                            bounds = chartCaptureBounds,
+                            isDarkTheme = isDarkTheme,
+                            chartLayer = chartGraphicsLayer
+                        )
+                    }
                 },
                 modifier = Modifier.size(topIconBtnSize).testTag("chart_screenshot_button")
             ) {
@@ -587,6 +620,12 @@ fun ChartsScreen(
                         .weight(1f)
                         .fillMaxHeight()
                         .clipToBounds()
+                        .drawWithContent {
+                            chartGraphicsLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(chartGraphicsLayer)
+                        }
                         .onGloballyPositioned { coords ->
                             chartCaptureBounds = coords.boundsInRoot()
                         }
@@ -621,7 +660,7 @@ fun ChartsScreen(
                             showDrawingPrefsPopup = false
                             customizingPaneIndicatorId = null
                         },
-                        onIndicatorClick = { editingIndicator = it },
+                        onIndicatorClick = { editingIndicatorId = it.id },
                         onPaneCustomizeClick = { ind ->
                             customizingPaneIndicatorId = ind.id
                             showDrawingPrefsPopup = false
@@ -674,7 +713,7 @@ fun ChartsScreen(
                             onResetPane = { viewModel.resetIndicatorPane(it) },
                             onOpenIndicatorSettings = { ind ->
                                 customizingPaneIndicatorId = null
-                                editingIndicator = ind
+                                editingIndicatorId = ind.id
                             },
                             onDismiss = { customizingPaneIndicatorId = null }
                         )
@@ -930,26 +969,29 @@ fun ChartsScreen(
         )
     }
 
+    val editingIndicator = editingIndicatorId?.let { id ->
+        state.indicators.firstOrNull { it.id == id }
+    }
     editingIndicator?.let { ind ->
         IndicatorSettingsDialog(
             config = ind,
             onSave = { updated ->
                 viewModel.updateIndicator(updated)
-                editingIndicator = null
+                editingIndicatorId = null
             },
             onRemove = {
                 viewModel.removeIndicator(ind.id)
-                editingIndicator = null
+                editingIndicatorId = null
             },
             onOpenPaneSettings = if (!ind.type.overlay) {
                 {
-                    editingIndicator = null
+                    editingIndicatorId = null
                     customizingPaneIndicatorId = ind.id
                     showDrawingPrefsPopup = false
                     editingDrawingId = null
                 }
             } else null,
-            onDismiss = { editingIndicator = null }
+            onDismiss = { editingIndicatorId = null }
         )
     }
 
@@ -1165,8 +1207,14 @@ private fun MultiPaneChartGrid(
                 onToggleLogScale = if (!multiPane) onToggleLogScale else null,
                 onToggleDrawingsLocked = onToggleDrawingsLocked,
                 onOpenDrawingSettings = onOpenDrawingSettings,
-                onIndicatorClick = { ind -> if (isActive) onIndicatorClick(ind) },
-                onPaneCustomizeClick = { ind -> if (isActive) onPaneCustomizeClick(ind) },
+                onIndicatorClick = { ind ->
+                    onFocusPane(paneIdx)
+                    onIndicatorClick(ind)
+                },
+                onPaneCustomizeClick = { ind ->
+                    onFocusPane(paneIdx)
+                    onPaneCustomizeClick(ind)
+                },
                 onIndicatorUpdate = { ind -> if (isActive) onIndicatorUpdate(ind) },
                 chartKey = "${pane.instrument.key}:${pane.timeframe.id}",
                 loadingMoreHistory = pane.loadingMore,
