@@ -50,10 +50,7 @@ data class WorkspacePreferences(
     val favoriteTools: List<String> = listOf("trendline", "hline", "fibret", "longpos", "rect", "measure"),
     val chartType: ChartType = ChartType.CANDLES,
     val settings: ChartSettings = ChartSettings(),
-    val indicators: List<IndicatorConfig> = listOf(
-        IndicatorConfig(id = "ind_ema_20", type = IndicatorType.EMA, period = 20),
-        IndicatorConfig(id = "ind_rsi_14", type = IndicatorType.RSI, period = 14)
-    )
+    val indicators: List<IndicatorConfig> = emptyList()
 )
 
 class SettingsDataStore(private val context: Context) {
@@ -110,6 +107,8 @@ class SettingsDataStore(private val context: Context) {
         val customTfs = prefs[Keys.CUSTOM_TFS_JSON]?.let(::parseStringList)?.map { TimeframeSpec.fromId(it) }
             ?: defaultPrefs.customTimeframes
         val pinnedTfs = prefs[Keys.PINNED_TFS_JSON]?.let(::parseStringList)?.takeIf { it.isNotEmpty() }
+            ?.distinctBy { it.lowercase() }
+            ?.sortedBy { TimeframeSpec.fromId(it).ms }
             ?: defaultPrefs.pinnedTimeframes
         val favTools = prefs[Keys.FAVORITE_TOOLS_JSON]?.let(::parseStringList)
             ?: defaultPrefs.favoriteTools
@@ -130,7 +129,7 @@ class SettingsDataStore(private val context: Context) {
                 gridShowHorizontal = prefs[Keys.GRID_HORIZONTAL] ?: true,
                 gridShowVertical = prefs[Keys.GRID_VERTICAL] ?: true,
                 gridDashed = prefs[Keys.GRID_DASHED] ?: false,
-                gridAlpha = prefs[Keys.GRID_ALPHA] ?: 0.85f,
+                gridAlpha = prefs[Keys.GRID_ALPHA] ?: 0.20f,
                 gridColorHex = prefs[Keys.GRID_COLOR_HEX]?.toLongOrNull() ?: 0L,
                 showVolume = prefs[Keys.SHOW_VOLUME] ?: false,
                 logScale = prefs[Keys.LOG_SCALE] ?: false,
@@ -201,8 +200,11 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun savePinnedTimeframes(ids: List<String>) {
+        val sorted = ids
+            .distinctBy { it.lowercase() }
+            .sortedBy { TimeframeSpec.fromId(it).ms }
         context.dataStore.edit {
-            it[Keys.PINNED_TFS_JSON] = encodeStringList(ids.distinct())
+            it[Keys.PINNED_TFS_JSON] = encodeStringList(sorted)
         }
     }
 

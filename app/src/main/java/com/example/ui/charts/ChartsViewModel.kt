@@ -244,7 +244,13 @@ class ChartsViewModel(
             )
         }
 
-        val pinnedSpecs = prefs.pinnedTimeframes.map { TimeframeSpec.fromId(it) }
+        val pinnedSpecs = prefs.pinnedTimeframes
+            .map { TimeframeSpec.fromId(it) }
+            .distinctBy { it.id.lowercase() }
+            .sortedWith(compareBy<TimeframeSpec> { it.ms }.thenBy { it.label })
+        val customSpecs = prefs.customTimeframes
+            .distinctBy { it.id.lowercase() }
+            .sortedWith(compareBy<TimeframeSpec> { it.ms }.thenBy { it.label })
         val favTools = prefs.favoriteTools.map { DrawingTool.fromId(it) }.distinct()
 
         ChartsUiState(
@@ -252,7 +258,7 @@ class ChartsViewModel(
             activePaneIndex = clampedActive,
             chartType = prefs.chartType,
             settings = prefs.settings,
-            customTimeframes = prefs.customTimeframes,
+            customTimeframes = customSpecs,
             pinnedTimeframes = pinnedSpecs,
             favoriteTools = favTools,
             indicators = prefs.indicators,
@@ -435,6 +441,15 @@ class ChartsViewModel(
             }
             if (addedCount > 0 && paneIndex == _activePaneIndex.value) {
                 _hoveredBar.update { idx -> idx?.plus(addedCount) }
+                _replay.update { rep ->
+                    if (rep.selecting) {
+                        val total = _paneCandles.value[paneIndex]?.candles?.size ?: rep.totalCount
+                        rep.copy(
+                            previewBarIndex = (rep.previewBarIndex + addedCount).coerceIn(10, (total - 1).coerceAtLeast(10)),
+                            totalCount = total
+                        )
+                    } else rep
+                }
             }
         }
     }
@@ -507,8 +522,11 @@ class ChartsViewModel(
     fun addCustomTimeframe(value: Int, unit: CustomTimeframeUnit) {
         val spec = TimeframeSpec.createCustom(value, unit)
         val existingCustom = uiState.value.customTimeframes
-        val nextCustom = (existingCustom.filterNot { it.id == spec.id } + spec)
-        val nextPinned = (uiState.value.pinnedTimeframes.map { it.id } + spec.id).distinct()
+        val nextCustom = (existingCustom.filterNot { it.id.equals(spec.id, ignoreCase = true) } + spec)
+            .sortedWith(compareBy<TimeframeSpec> { it.ms }.thenBy { it.label })
+        val nextPinned = (uiState.value.pinnedTimeframes.map { it.id } + spec.id)
+            .distinctBy { it.lowercase() }
+            .sortedBy { TimeframeSpec.fromId(it).ms }
         viewModelScope.launch {
             if (spec.isCustom) settingsStore.saveCustomTimeframes(nextCustom)
             settingsStore.savePinnedTimeframes(nextPinned)
@@ -517,9 +535,11 @@ class ChartsViewModel(
     }
 
     fun removeCustomTimeframe(id: String) {
-        val nextCustom = uiState.value.customTimeframes.filterNot { it.id == id }
-        val nextPinned = uiState.value.pinnedTimeframes.map { it.id }.filterNot { it == id }
+        val nextCustom = uiState.value.customTimeframes.filterNot { it.id.equals(id, ignoreCase = true) }
+        val nextPinned = uiState.value.pinnedTimeframes.map { it.id }
+            .filterNot { it.equals(id, ignoreCase = true) }
             .ifEmpty { TimeframeSpec.DEFAULT_PINNED }
+            .sortedBy { TimeframeSpec.fromId(it).ms }
         viewModelScope.launch {
             settingsStore.saveCustomTimeframes(nextCustom)
             settingsStore.savePinnedTimeframes(nextPinned)
@@ -528,11 +548,11 @@ class ChartsViewModel(
 
     fun togglePinTimeframe(id: String) {
         val cur = uiState.value.pinnedTimeframes.map { it.id }
-        val next = if (id in cur) {
-            if (cur.size > 1) cur.filterNot { it == id } else cur
+        val next = (if (cur.any { it.equals(id, ignoreCase = true) }) {
+            if (cur.size > 1) cur.filterNot { it.equals(id, ignoreCase = true) } else cur
         } else {
             cur + id
-        }
+        }).distinctBy { it.lowercase() }.sortedBy { TimeframeSpec.fromId(it).ms }
         viewModelScope.launch { settingsStore.savePinnedTimeframes(next) }
     }
 
@@ -789,6 +809,48 @@ class ChartsViewModel(
     }
 
     // Bar Replay
+    fun beginReplayLineSelection() {
+        val total = uiState.value.candles.size
+        if (total < 10) return
+        replayJob?.cancel()
+        val cur = _replay.value
+        val initialIdx = if (cur.active && cur.visibleCount in 10 until total) {
+            cur.visibleCount
+        } else {
+            (total * 0.65f).toInt().coerceIn(10, total - 1)
+        }
+        _replay.value = ReplayState(
+            active = false,
+            playing = false,
+            visibleCount = 0,
+            totalCount = total,
+            speed = cur.speed,
+            selecting = true,
+            previewBarIndex = initialIdx
+        )
+    }
+
+    fun updateReplayPreviewBar(barIndex: Int) {
+        val cur = _replay.value
+        if (!cur.selecting) return
+        val total = uiState.value.candles.size.takeIf { it > 10 } ?: cur.totalCount
+        if (total <= 10) return
+        val clamped = barIndex.coerceIn(10, total - 1)
+        if (clamped != cur.previewBarIndex || total != cur.totalCount) {
+            _replay.value = cur.copy(previewBarIndex = clamped, totalCount = total)
+        }
+    }
+
+    fun cancelReplaySelection() {
+        _replay.value = ReplayState(speed = _replay.value.speed)
+    }
+
+    fun confirmReplaySelection() {
+        val cur = _replay.value
+        if (!cur.selecting) return
+        startReplay(cur.previewBarIndex)
+    }
+
     fun startReplay(startBarCount: Int) {
         val total = uiState.value.candles.size
         if (total < 10) return
@@ -799,7 +861,9 @@ class ChartsViewModel(
             playing = false,
             visibleCount = clamped,
             totalCount = total,
-            speed = _replay.value.speed
+            speed = _replay.value.speed,
+            selecting = false,
+            previewBarIndex = clamped
         )
     }
 

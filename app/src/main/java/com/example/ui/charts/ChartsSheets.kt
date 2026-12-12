@@ -1099,6 +1099,7 @@ fun BarReplaySheet(
     replay: ReplayState,
     onStartReplay: (Int) -> Unit,
     onExitReplay: () -> Unit,
+    onSelectByLine: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1153,6 +1154,18 @@ fun BarReplaySheet(
                     valueRange = minIdx.toFloat()..maxIdx.toFloat(),
                     colors = SliderDefaults.colors(thumbColor = YcAccent, activeTrackColor = YcAccent)
                 )
+            }
+
+            if (onSelectByLine != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onSelectByLine()
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("replay_select_by_line_button")
+                ) {
+                    Text("Select Area by Line on Chart", color = YcAccent, fontWeight = FontWeight.Bold)
+                }
             }
 
             Row(

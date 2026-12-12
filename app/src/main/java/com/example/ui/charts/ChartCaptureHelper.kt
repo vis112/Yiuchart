@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
@@ -60,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import androidx.core.view.drawToBitmap
+import com.example.R
 import com.example.ui.theme.YcAccent
 import com.example.ui.theme.YcCard
 import com.example.ui.theme.YcInk
@@ -98,7 +101,7 @@ object ChartCaptureHelper {
             try {
                 val layerBitmap = chartLayer.toImageBitmap().asAndroidBitmap()
                 if (layerBitmap.width >= 16 && layerBitmap.height >= 16) {
-                    return applyYouChartWatermark(layerBitmap, isDarkTheme)
+                    return applyYouChartWatermark(view.context, layerBitmap, isDarkTheme)
                 }
             } catch (_: Exception) {
                 // Fall through to legacy fallback on pre-O devices if layer snapshot fails
@@ -116,7 +119,7 @@ object ChartCaptureHelper {
                 val height = bounds.height.roundToInt().coerceIn(1, full.height - top)
                 Bitmap.createBitmap(full, left, top, width, height)
             }
-            applyYouChartWatermark(cropped, isDarkTheme)
+            applyYouChartWatermark(view.context, cropped, isDarkTheme)
         } catch (_: Exception) {
             null
         }
@@ -165,7 +168,7 @@ object ChartCaptureHelper {
                             return@request
                         }
                         if (copyResult == PixelCopy.SUCCESS) {
-                            cont.resume(applyYouChartWatermark(dest, isDarkTheme))
+                            cont.resume(applyYouChartWatermark(view.context, dest, isDarkTheme))
                         } else {
                             if (!dest.isRecycled) dest.recycle()
                             cont.resume(null)
@@ -186,7 +189,11 @@ object ChartCaptureHelper {
         else -> null
     }
 
-    private fun applyYouChartWatermark(source: Bitmap, isDarkTheme: Boolean): Bitmap {
+    private fun applyYouChartWatermark(
+        context: Context,
+        source: Bitmap,
+        isDarkTheme: Boolean
+    ): Bitmap {
         val result = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
             source
         } else {
@@ -216,7 +223,7 @@ object ChartCaptureHelper {
         val centerY = h * 0.47f - (centerMetrics.ascent + centerMetrics.descent) * 0.5f
         canvas.drawText("YouChart", centerX, centerY, centerPaint)
 
-        // Crisp bottom-left branded YouChart watermark pill above time axis
+        // Crisp bottom-left branded YouChart watermark pill with exact launcher logo
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (isDarkTheme) {
                 android.graphics.Color.argb(235, 235, 241, 250)
@@ -231,24 +238,29 @@ object ChartCaptureHelper {
         val fm = textPaint.fontMetrics
         val textH = fm.descent - fm.ascent
 
-        val padH = 8f * scale
+        val padH = 7f * scale
         val padV = 4.5f * scale
-        val iconW = 10.4f * scale
-        val iconGap = 5.5f * scale
-        val pillW = padH * 2f + iconW + iconGap + textW
-        val pillH = textH + padV * 2f
+        val logoBitmap = try {
+            BitmapFactory.decodeResource(context.resources, R.drawable.yc_splash_logo)
+        } catch (_: Exception) {
+            null
+        }
+        val iconSize = if (logoBitmap != null) 16f * scale else 0f
+        val iconGap = if (logoBitmap != null) 6f * scale else 0f
+        val pillW = padH * 2f + iconSize + iconGap + textW
+        val pillH = maxOf(textH + padV * 2f, iconSize + padV * 1.4f)
 
         val left = (10f * scale).coerceAtMost((w - pillW - 6f * scale).coerceAtLeast(4f))
         val bottom = (h - 28f * scale).coerceIn(pillH + 4f * scale, h - 4f * scale)
         val top = bottom - pillH
         val pillRect = RectF(left, top, left + pillW, bottom)
-        val cornerR = 6f * scale
+        val cornerR = 7f * scale
 
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (isDarkTheme) {
-                android.graphics.Color.argb(205, 18, 24, 36)
+                android.graphics.Color.argb(215, 18, 24, 36)
             } else {
-                android.graphics.Color.argb(215, 255, 255, 255)
+                android.graphics.Color.argb(225, 255, 255, 255)
             }
             style = Paint.Style.FILL
         }
@@ -262,25 +274,30 @@ object ChartCaptureHelper {
 
         val glyphLeft = left + padH
         val glyphCenterY = (top + bottom) * 0.5f
-        val barW = 2.4f * scale
-        val barGap = 1.6f * scale
-        val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(41, 98, 255) }
-        val greenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(8, 153, 129) }
 
-        canvas.drawRoundRect(
-            RectF(glyphLeft, glyphCenterY - 1.5f * scale, glyphLeft + barW, glyphCenterY + 4.5f * scale),
-            1f * scale, 1f * scale, bluePaint
-        )
-        canvas.drawRoundRect(
-            RectF(glyphLeft + barW + barGap, glyphCenterY - 4.8f * scale, glyphLeft + barW * 2f + barGap, glyphCenterY + 4.5f * scale),
-            1f * scale, 1f * scale, greenPaint
-        )
-        canvas.drawRoundRect(
-            RectF(glyphLeft + (barW + barGap) * 2f, glyphCenterY - 3.0f * scale, glyphLeft + barW * 3f + barGap * 2f, glyphCenterY + 4.5f * scale),
-            1f * scale, 1f * scale, bluePaint
-        )
+        if (logoBitmap != null) {
+            val iconTop = glyphCenterY - iconSize * 0.5f
+            val iconRect = RectF(glyphLeft, iconTop, glyphLeft + iconSize, iconTop + iconSize)
+            val iconRadius = 4f * scale
+            val saveCount = canvas.save()
+            val clipPath = Path().apply {
+                addRoundRect(iconRect, iconRadius, iconRadius, Path.Direction.CW)
+            }
+            canvas.clipPath(clipPath)
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(logoBitmap, null, iconRect, bitmapPaint)
+            canvas.restoreToCount(saveCount)
 
-        val textX = glyphLeft + iconW + iconGap
+            val iconBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(90, 255, 255, 255)
+                style = Paint.Style.STROKE
+                strokeWidth = 0.7f * scale
+            }
+            canvas.drawRoundRect(iconRect, iconRadius, iconRadius, iconBorderPaint)
+            logoBitmap.recycle()
+        }
+
+        val textX = glyphLeft + iconSize + iconGap
         val textY = glyphCenterY - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(label, textX, textY, textPaint)
 

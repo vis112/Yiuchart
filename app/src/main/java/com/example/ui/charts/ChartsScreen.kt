@@ -153,6 +153,7 @@ fun ChartsScreen(
             showTimeframeSheet -> showTimeframeSheet = false
             showLayoutSheet -> showLayoutSheet = false
             showReplay -> showReplay = false
+            state.replay.selecting -> viewModel.cancelReplaySelection()
             showAlertsPanel -> showAlertsPanel = false
             showCreateAlertDialog -> {
                 showCreateAlertDialog = false
@@ -667,7 +668,8 @@ fun ChartsScreen(
                             editingDrawingId = null
                         },
                         onIndicatorUpdate = { viewModel.updateIndicator(it) },
-                        onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) }
+                        onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) },
+                        onReplayPreviewBarChanged = { viewModel.updateReplayPreviewBar(it) }
                     )
 
                     TradingViewToolsDrawer(
@@ -747,6 +749,71 @@ fun ChartsScreen(
                         )
                     }
 
+                // Floating Bar Replay Line Selection Bar
+                if (state.replay.selecting && !state.replay.active) {
+                    val selIdx = state.replay.previewBarIndex.coerceIn(0, (state.candles.size - 1).coerceAtLeast(0))
+                    val selDate = state.candles.getOrNull(selIdx)?.let { candleTimeFmt.format(Date(it.t)) } ?: "—"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(YcCardElevated.copy(alpha = 0.96f))
+                            .border(1.dp, YcAmber.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
+                            .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                            .testTag("replay_line_selection_bar")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FastForward,
+                            contentDescription = "Select replay line",
+                            tint = YcAmberSoft,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selDate,
+                            color = YcInk,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(YcAccent)
+                                .clickable { viewModel.confirmReplaySelection() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("replay_line_confirm")
+                        ) {
+                            Text(
+                                text = "Start",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                viewModel.cancelReplaySelection()
+                                showReplay = true
+                            },
+                            modifier = Modifier.testTag("replay_open_slider")
+                        ) {
+                            Text("Slider", color = YcMuted, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                        }
+                        IconButton(
+                            onClick = { viewModel.cancelReplaySelection() },
+                            modifier = Modifier.size(32.dp).testTag("replay_line_cancel")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel replay selection", tint = YcNeg, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
                 // Floating Bar Replay Control Bar
                 if (state.replay.active) {
                     Row(
@@ -807,18 +874,34 @@ fun ChartsScreen(
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Pinned quick timeframe pills
-            state.pinnedTimeframes.forEach { tfSpec ->
+            // Timeframe pills always strictly sorted in ascending chronological order
+            val stripTimeframes = remember(state.pinnedTimeframes, state.timeframe) {
+                buildList {
+                    addAll(state.pinnedTimeframes)
+                    if (none { it.id.equals(state.timeframe.id, ignoreCase = true) }) {
+                        add(state.timeframe)
+                    }
+                }
+                    .distinctBy { it.id.lowercase() }
+                    .sortedWith(compareBy({ it.ms }, { it.id }))
+            }
+            val pinnedIds = remember(state.pinnedTimeframes) {
+                state.pinnedTimeframes.map { it.id.lowercase() }.toSet()
+            }
+            stripTimeframes.forEach { tfSpec ->
                 val isSelected = tfSpec.id.equals(state.timeframe.id, ignoreCase = true)
+                val isPinned = tfSpec.id.lowercase() in pinnedIds
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (isSelected) YcAccent.copy(alpha = 0.24f) else Color.Transparent)
                         .border(1.dp, if (isSelected) YcAccent else Color.Transparent, RoundedCornerShape(6.dp))
-                        .clickable { viewModel.setTimeframe(tfSpec) }
+                        .clickable {
+                            if (isPinned) viewModel.setTimeframe(tfSpec) else showTimeframeSheet = true
+                        }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .testTag("quick_tf_${tfSpec.id}")
+                        .testTag(if (isPinned) "quick_tf_${tfSpec.id}" else "active_unpinned_tf")
                 ) {
                     Text(
                         text = tfSpec.label,
@@ -828,17 +911,6 @@ fun ChartsScreen(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
-            }
-
-            // If active timeframe isn't pinned (e.g. ad-hoc custom), show it + "+ TF" builder button
-            if (state.pinnedTimeframes.none { it.id.equals(state.timeframe.id, ignoreCase = true) }) {
-                ToolbarPillButton(
-                    label = state.timeframe.label,
-                    icon = null,
-                    active = true,
-                    onClick = { showTimeframeSheet = true },
-                    testTag = "active_unpinned_tf"
-                )
             }
 
             ToolbarPillButton(
@@ -901,8 +973,14 @@ fun ChartsScreen(
             ToolbarPillButton(
                 label = "Replay",
                 icon = Icons.Default.FastForward,
-                active = state.replay.active,
-                onClick = { showReplay = true },
+                active = state.replay.active || state.replay.selecting,
+                onClick = {
+                    when {
+                        state.replay.selecting -> viewModel.cancelReplaySelection()
+                        state.replay.active -> showReplay = true
+                        else -> viewModel.beginReplayLineSelection()
+                    }
+                },
                 testTag = "toolbar_replay"
             )
             ToolbarPillButton(
@@ -1002,6 +1080,7 @@ fun ChartsScreen(
             replay = state.replay,
             onStartReplay = { viewModel.startReplay(it) },
             onExitReplay = { viewModel.exitReplay() },
+            onSelectByLine = { viewModel.beginReplayLineSelection() },
             onDismiss = { showReplay = false }
         )
     }
@@ -1124,7 +1203,8 @@ private fun MultiPaneChartGrid(
     onIndicatorClick: (IndicatorConfig) -> Unit,
     onPaneCustomizeClick: (IndicatorConfig) -> Unit,
     onIndicatorUpdate: (IndicatorConfig) -> Unit,
-    onLoadMoreHistory: (Int) -> Unit
+    onLoadMoreHistory: (Int) -> Unit,
+    onReplayPreviewBarChanged: (Int) -> Unit
 ) {
     val panes = state.panes
     val preset = state.settings.layoutPreset
@@ -1193,6 +1273,9 @@ private fun MultiPaneChartGrid(
                 drawings = pane.drawings,
                 activeTool = if (isActive) state.activeTool else DrawingTool.CROSSHAIR,
                 replayMode = isActive && state.replay.active,
+                replaySelecting = isActive && state.replay.selecting && !state.replay.active,
+                replayPreviewBarIndex = if (isActive && state.replay.selecting) state.replay.previewBarIndex else null,
+                onReplayPreviewBarChanged = { if (isActive) onReplayPreviewBarChanged(it) },
                 onCrosshairBarChanged = { if (isActive) onCrosshairBarChanged(it) },
                 onAlertCreateAtPrice = { if (isActive) onAlertCreateAtPrice(it) },
                 onAlertEdit = { if (isActive) onAlertEdit(it) },

@@ -570,7 +570,7 @@ data class ChartSettings(
     val gridShowHorizontal: Boolean = true,
     val gridShowVertical: Boolean = true,
     val gridDashed: Boolean = false,
-    val gridAlpha: Float = 0.85f,
+    val gridAlpha: Float = 0.20f,
     val gridColorHex: Long = 0L,
     val showVolume: Boolean = false,
     val logScale: Boolean = false,
@@ -596,7 +596,9 @@ data class ReplayState(
     val playing: Boolean = false,
     val visibleCount: Int = 0,
     val totalCount: Int = 0,
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    val selecting: Boolean = false,
+    val previewBarIndex: Int = 0
 )
 
 enum class SignalBias(val label: String) {

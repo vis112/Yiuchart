@@ -161,6 +161,9 @@ fun ChartCanvas(
     drawings: List<ChartDrawing>,
     activeTool: DrawingTool,
     replayMode: Boolean,
+    replaySelecting: Boolean = false,
+    replayPreviewBarIndex: Int? = null,
+    onReplayPreviewBarChanged: ((Int) -> Unit)? = null,
     onCrosshairBarChanged: (Int?) -> Unit,
     onAlertCreateAtPrice: (Double) -> Unit,
     onAlertEdit: (PriceAlert) -> Unit,
@@ -251,6 +254,9 @@ fun ChartCanvas(
     val latestOscillators by rememberUpdatedState(oscillators)
     val latestTimeframeMs by rememberUpdatedState(timeframe.ms)
     val latestReplayMode by rememberUpdatedState(replayMode)
+    val latestReplaySelecting by rememberUpdatedState(replaySelecting)
+    val latestReplayPreviewBarIndex by rememberUpdatedState(replayPreviewBarIndex)
+    val latestOnReplayPreviewBarChanged by rememberUpdatedState(onReplayPreviewBarChanged)
     val latestHasMoreHistory by rememberUpdatedState(hasMoreHistory)
     val latestLoadingMoreHistory by rememberUpdatedState(loadingMoreHistory)
     val latestOnLoadMoreHistory by rememberUpdatedState(onLoadMoreHistory)
@@ -795,9 +801,32 @@ fun ChartCanvas(
                                 continue
                             }
 
+                            // 2b. Replay Cut-Line Grab & Drag
+                            val replayMinBar = 10.coerceAtMost(data.lastIndex.coerceAtLeast(0))
+                            if (latestReplaySelecting && latestReplayPreviewBarIndex != null &&
+                                downPos.x <= plotW && downPos.y < totalH - timeH
+                            ) {
+                                val selBar = (latestReplayPreviewBarIndex ?: data.lastIndex).coerceIn(replayMinBar, data.lastIndex)
+                                val lineX = xOf(selBar.toFloat(), data.size, plotW)
+                                if (abs(downPos.x - lineX) <= 28.dp.toPx()) {
+                                    downChange.consume()
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val pressed = ev.changes.filter { it.pressed }
+                                        if (pressed.isEmpty()) break
+                                        val ch = pressed[0]
+                                        val curX = ch.position.x.coerceIn(0f, plotW)
+                                        val nextIdx = idxAt(curX, data.size, plotW).roundToInt().coerceIn(replayMinBar, data.lastIndex)
+                                        latestOnReplayPreviewBarChanged?.invoke(nextIdx)
+                                        ch.consume()
+                                    }
+                                    continue
+                                }
+                            }
+
                             // 3. Check "+" alert button hit on active crosshair
                             val currentXh = xhPos
-                            if (xhOn && currentXh != null && currentXh.price != null &&
+                            if (!latestReplaySelecting && xhOn && currentXh != null && currentXh.price != null &&
                                 latestSettings.crosshairMode == CrosshairMode.FULL &&
                                 latestTool == DrawingTool.CROSSHAIR
                             ) {
@@ -818,7 +847,7 @@ fun ChartCanvas(
 
                             // 4. Check alert line hit (drag to move, tap to edit)
                             var hitAlert: PriceAlert? = null
-                            if (downPos.x <= plotW && downPos.y <= mainH && latestTool == DrawingTool.CROSSHAIR) {
+                            if (!latestReplaySelecting && downPos.x <= plotW && downPos.y <= mainH && latestTool == DrawingTool.CROSSHAIR) {
                                 var bestDist = 14.dp.toPx()
                                 for (al in latestAlerts) {
                                     val ay = yOf(al.price, lo, hi, mainH)
@@ -863,7 +892,7 @@ fun ChartCanvas(
 
                             // 5. Check touchable drawing hit (1st-touch immediate select, resize handle, or move whole tool freely)
                             val isCursorTool = latestTool == DrawingTool.CROSSHAIR || latestTool == DrawingTool.DOT_CURSOR
-                            if (isCursorTool && !latestSettings.drawingsHidden && downPos.x <= plotW && downPos.y <= mainH) {
+                            if (!latestReplaySelecting && isCursorTool && !latestSettings.drawingsHidden && downPos.x <= plotW && downPos.y <= mainH) {
                                 val visibleDrawings = latestDrawings
                                 val hit = findHitDrawing(
                                     pos = downPos,
@@ -977,7 +1006,7 @@ fun ChartCanvas(
                             }
 
                             // 6. Freehand Brush / Highlighter capture
-                            if (latestTool.isFreehand && downPos.x <= plotW && downPos.y <= mainH) {
+                            if (!latestReplaySelecting && latestTool.isFreehand && downPos.x <= plotW && downPos.y <= mainH) {
                                 if (latestSettings.drawingsLocked) {
                                     showLockedHint = true
                                     downChange.consume()
@@ -1018,7 +1047,7 @@ fun ChartCanvas(
                             }
 
                             // 7. Interactive drag-or-tap placement for 1-point, 2-point & multi-point drawing tools
-                            if (latestTool.requiredPoints >= 1 && downPos.x <= plotW && downPos.y <= mainH) {
+                            if (!latestReplaySelecting && latestTool.requiredPoints >= 1 && downPos.x <= plotW && downPos.y <= mainH) {
                                 if (latestSettings.drawingsLocked) {
                                     showLockedHint = true
                                     downChange.consume()
@@ -1238,7 +1267,12 @@ fun ChartCanvas(
 
                             // 10. Pointer up tap handling
                             val elapsed = System.currentTimeMillis() - downTime
-                            if (!moved && !multiTouch && !grabbingXh && elapsed < 360 && downPos.x <= plotW && downPos.y <= mainH) {
+                            if (latestReplaySelecting && !moved && !multiTouch && !grabbingXh && elapsed < 360 &&
+                                downPos.x <= plotW && downPos.y < totalH - timeH
+                            ) {
+                                val nextIdx = idxAt(downPos.x, data.size, plotW).roundToInt().coerceIn(replayMinBar, data.lastIndex)
+                                latestOnReplayPreviewBarChanged?.invoke(nextIdx)
+                            } else if (!moved && !multiTouch && !grabbingXh && elapsed < 360 && downPos.x <= plotW && downPos.y <= mainH) {
                                 val tool = latestTool
                                 val (tapLo, tapHi) = computeRange(data, plotW)
                                 if (tool == DrawingTool.ERASER) {
@@ -2251,6 +2285,100 @@ fun ChartCanvas(
                         }
                     }
                     tb += stepBars
+                }
+            }
+
+            // 10b. Interactive Replay Area Cut-Line & Future Shade Overlay
+            if (replaySelecting && replayPreviewBarIndex != null && displayCandles.isNotEmpty()) {
+                val selIdx = replayPreviewBarIndex.coerceIn(0, displayCandles.lastIndex)
+                val lineX = xOf(selIdx.toFloat())
+                clipRect(left = 0f, top = 0f, right = plotW, bottom = timeTop) {
+                    if (lineX < plotW) {
+                        val shadeLeft = max(0f, lineX)
+                        val shadeW = (plotW - shadeLeft).coerceAtLeast(0f)
+                        if (shadeW > 0f) {
+                            drawRect(
+                                color = palette.bg.copy(alpha = 0.64f),
+                                topLeft = Offset(shadeLeft, 0f),
+                                size = Size(shadeW, timeTop)
+                            )
+                            drawRect(
+                                color = palette.amber.copy(alpha = 0.08f),
+                                topLeft = Offset(shadeLeft, 0f),
+                                size = Size(shadeW, timeTop)
+                            )
+                        }
+                    }
+                    if (lineX in -12f..(plotW + 12f)) {
+                        drawLine(
+                            color = palette.amber,
+                            start = Offset(lineX, 0f),
+                            end = Offset(lineX, timeTop),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                        val handleY = (mainH * 0.5f).coerceIn(22.dp.toPx(), (timeTop - 22.dp.toPx()).coerceAtLeast(22.dp.toPx()))
+                        drawCircle(
+                            color = palette.amber,
+                            radius = 11.dp.toPx(),
+                            center = Offset(lineX, handleY)
+                        )
+                        drawCircle(
+                            color = palette.onAmber,
+                            radius = 9.5.dp.toPx(),
+                            center = Offset(lineX, handleY),
+                            style = Stroke(1.2f)
+                        )
+                        val gripH = 4.5.dp.toPx()
+                        val gripDx = 2.2.dp.toPx()
+                        drawLine(
+                            color = palette.onAmber,
+                            start = Offset(lineX - gripDx, handleY - gripH),
+                            end = Offset(lineX - gripDx, handleY + gripH),
+                            strokeWidth = 1.6.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = palette.onAmber,
+                            start = Offset(lineX + gripDx, handleY - gripH),
+                            end = Offset(lineX + gripDx, handleY + gripH),
+                            strokeWidth = 1.6.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        val tagM = textMeasurer.measure(
+                            "Replay Cut",
+                            TextStyle(fontFamily = PlusJakartaSans, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = palette.onAmber),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        val tagPadH = 6.dp.toPx()
+                        val tagPadV = 3.dp.toPx()
+                        val tagW = tagM.size.width + tagPadH * 2
+                        val tagH = tagM.size.height + tagPadV * 2
+                        val tagX = (lineX - tagW / 2f).coerceIn(4.dp.toPx(), (plotW - tagW - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
+                        val tagY = 6.dp.toPx()
+                        drawRoundRect(
+                            color = palette.amber,
+                            topLeft = Offset(tagX, tagY),
+                            size = Size(tagW, tagH),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                        )
+                        drawText(tagM, topLeft = Offset(tagX + tagPadH, tagY + tagPadV))
+                    }
+                }
+                if (lineX in -12f..(plotW + 12f)) {
+                    val selTimeStr = crosshairDateFormatter.format(Date(displayCandles[selIdx].t))
+                    val tm = textMeasurer.measure(
+                        selTimeStr,
+                        TextStyle(fontFamily = JetBrainsMono, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.onAmber),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    val tw = tm.size.width + 12.dp.toPx()
+                    val tx = (lineX - tw / 2f).coerceIn(4f, (plotW - tw - 4f).coerceAtLeast(4f))
+                    clipRect(left = 0f, top = timeTop, right = plotW, bottom = totalH) {
+                        drawRoundRect(palette.amber, Offset(tx, timeTop + 2f), Size(tw, timeH - 4f), CornerRadius(4.dp.toPx()))
+                        drawText(tm, topLeft = Offset(tx + 6.dp.toPx(), timeTop + (timeH - tm.size.height) / 2f))
+                    }
                 }
             }
 
