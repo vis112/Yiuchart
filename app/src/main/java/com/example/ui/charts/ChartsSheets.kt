@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
@@ -57,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -99,7 +101,9 @@ import com.example.ui.theme.YcInk
 import com.example.ui.theme.YcLine
 import com.example.ui.theme.YcMuted
 import com.example.ui.theme.YcNeg
+import com.example.ui.theme.YcPos
 import com.example.ui.theme.YcSurface
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -112,6 +116,7 @@ fun IndicatorsSheet(
     onAddIndicator: (IndicatorType) -> Unit,
     onToggleVisibility: (String) -> Unit,
     onUpdateIndicator: (IndicatorConfig) -> Unit,
+    onSaveIndicatorDefault: ((IndicatorConfig) -> Unit)? = null,
     onRemoveIndicator: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -344,6 +349,7 @@ fun IndicatorsSheet(
                 onUpdateIndicator(updated)
                 editingIndicator = null
             },
+            onSaveAsDefault = onSaveIndicatorDefault,
             onRemove = {
                 onRemoveIndicator(current.id)
                 editingIndicator = null
@@ -359,6 +365,7 @@ fun IndicatorSettingsDialog(
     config: IndicatorConfig,
     onSave: (IndicatorConfig) -> Unit,
     onRemove: () -> Unit,
+    onSaveAsDefault: ((IndicatorConfig) -> Unit)? = null,
     onOpenPaneSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
@@ -402,6 +409,14 @@ fun IndicatorSettingsDialog(
     var tertiaryColorHex by remember(config.id) { mutableStateOf(config.tertiaryColorHex) }
     var visible by remember(config.id) { mutableStateOf(config.visible) }
     var msConfig by remember(config.id) { mutableStateOf(config.marketStructure) }
+    var savedDefaultFeedback by remember(config.id) { mutableStateOf(false) }
+
+    LaunchedEffect(savedDefaultFeedback) {
+        if (savedDefaultFeedback) {
+            delay(1800L)
+            savedDefaultFeedback = false
+        }
+    }
 
     val showMult = type in setOf(
         IndicatorType.SUPERTREND,
@@ -853,6 +868,76 @@ fun IndicatorSettingsDialog(
                 }
 
                 SettingToggleRow("Visible on chart", visible) { visible = it }
+
+                fun currentDraftConfig(): IndicatorConfig {
+                    return if (type == IndicatorType.MARKET_STRUCTURE) {
+                        config.copy(
+                            period = msConfig.internalSwingLength,
+                            period2 = msConfig.externalSwingLength,
+                            visible = visible,
+                            marketStructure = msConfig
+                        )
+                    } else {
+                        val p1 = p1Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period
+                        val p2 = p2Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period2
+                        val p3 = p3Text.toIntOrNull()?.coerceIn(1, 500) ?: config.period3
+                        val p4 = p4Text.toIntOrNull()?.coerceIn(1, 100) ?: config.period4
+                        val mult = multText.toDoubleOrNull()?.coerceIn(0.001, 50.0) ?: config.mult
+                        val mult2 = mult2Text.toDoubleOrNull()?.coerceIn(0.05, 0.60) ?: config.mult2
+                        val crossP = crossPeriodText.toIntOrNull()?.coerceIn(1, 500) ?: config.crossoverPeriod
+                        val upper = upperText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.upperLevel
+                        val mid = midText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.midLevel
+                        val lower = lowerText.toDoubleOrNull()?.coerceIn(-1000.0, 1000.0) ?: config.lowerLevel
+                        config.copy(
+                            period = if (showPeriod1) p1 else config.period,
+                            period2 = if (showPeriod2) p2 else config.period2,
+                            period3 = if (showPeriod3) p3 else config.period3,
+                            period4 = if (showPeriod4) p4 else config.period4,
+                            mult = if (showMult) mult else config.mult,
+                            mult2 = if (showMult2) mult2 else config.mult2,
+                            visible = visible,
+                            source = if (type.supportsSource) selectedSource else config.source,
+                            crossoverMode = if (supportedCrossovers.isNotEmpty()) selectedCrossover else CrossoverMode.OFF,
+                            crossoverPeriod = crossP,
+                            crossoverMaType = crossMaType,
+                            maType = selectedMaType,
+                            upperLevel = upper,
+                            midLevel = mid,
+                            lowerLevel = lower,
+                            showSecondary = showSecondary,
+                            pivotMethod = pivotMethod,
+                            lineColorHex = lineColorHex,
+                            secondaryColorHex = secondaryColorHex,
+                            tertiaryColorHex = tertiaryColorHex
+                        )
+                    }
+                }
+
+                if (onSaveAsDefault != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onSaveAsDefault(currentDraftConfig())
+                            savedDefaultFeedback = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("indicator_settings_save_default")
+                    ) {
+                        Icon(
+                            Icons.Default.BookmarkAdded,
+                            contentDescription = "Save current ${type.shortName} settings as default",
+                            tint = if (savedDefaultFeedback) YcPos else YcAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (savedDefaultFeedback) "Default Saved ✓" else "Save as Default",
+                            color = if (savedDefaultFeedback) YcPos else YcAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

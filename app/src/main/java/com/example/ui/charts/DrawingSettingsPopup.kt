@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragIndicator
@@ -67,6 +68,7 @@ import com.example.data.network.ExchangeCatalogData
 import com.example.model.ChartDrawing
 import com.example.model.ChartSettings
 import com.example.model.DrawingLineStyle
+import com.example.model.DrawingTool
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.YcAccent
 import com.example.ui.theme.YcAmber
@@ -76,7 +78,9 @@ import com.example.ui.theme.YcInk
 import com.example.ui.theme.YcLine
 import com.example.ui.theme.YcMuted
 import com.example.ui.theme.YcNeg
+import com.example.ui.theme.YcPos
 import com.example.ui.theme.YcSurface
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val TOOL_SETTINGS_COLORS = listOf(
@@ -99,6 +103,7 @@ fun DrawingToolSettingsPopup(
     decimals: Int,
     onUpdate: (ChartDrawing) -> Unit,
     onDelete: (String) -> Unit,
+    onSaveDefault: ((ChartDrawing) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -109,8 +114,28 @@ fun DrawingToolSettingsPopup(
     var offsetY by remember { mutableFloatStateOf(-1f) }
 
     var customTextDraft by remember(drawing.id) { mutableStateOf(drawing.customText) }
-    var priceInputs by remember(drawing.id, drawing.points) {
-        mutableStateOf(drawing.points.map { ExchangeCatalogData.formatPrice(it.price, decimals) })
+    val safeDec = decimals.coerceIn(0, 8)
+    var priceInputs by remember(drawing.id) {
+        mutableStateOf(drawing.points.map { String.format(java.util.Locale.US, "%.${safeDec}f", it.price) })
+    }
+    var savedDefaultFeedback by remember(drawing.id) { mutableStateOf(false) }
+
+    LaunchedEffect(drawing.points) {
+        val current = priceInputs
+        if (current.size != drawing.points.size || drawing.points.indices.any { idx ->
+                val p = current.getOrNull(idx)?.replace(",", "")?.trim()?.toDoubleOrNull()
+                p == null || kotlin.math.abs(p - drawing.points[idx].price) > 1e-9
+            }
+        ) {
+            priceInputs = drawing.points.map { String.format(java.util.Locale.US, "%.${safeDec}f", it.price) }
+        }
+    }
+
+    LaunchedEffect(savedDefaultFeedback) {
+        if (savedDefaultFeedback) {
+            delay(1800L)
+            savedDefaultFeedback = false
+        }
     }
 
     LaunchedEffect(drawing.customText) {
@@ -139,8 +164,8 @@ fun DrawingToolSettingsPopup(
         Column(
             modifier = Modifier
                 .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
-                .width(296.dp)
-                .heightIn(max = minOf(390.dp, (maxHeight - 16.dp).coerceAtLeast(180.dp)))
+                .width(308.dp)
+                .heightIn(max = minOf(440.dp, (maxHeight - 16.dp).coerceAtLeast(180.dp)))
                 .onSizeChanged { sz ->
                     cardWidthPx = sz.width.toFloat()
                     cardHeightPx = sz.height.toFloat()
@@ -367,24 +392,56 @@ fun DrawingToolSettingsPopup(
                         .testTag("tool_settings_custom_text")
                 )
 
-                // 6. Exact Coordinates (Prices)
-                if (drawing.points.isNotEmpty()) {
+                val isFibTool = drawing.tool in setOf(
+                    DrawingTool.FIB_RET,
+                    DrawingTool.FIB_EXT,
+                    DrawingTool.FIB_CHANNEL,
+                    DrawingTool.FIB_TIME
+                )
+                val isPosTool = drawing.tool == DrawingTool.LONG_POS || drawing.tool == DrawingTool.SHORT_POS
+
+                if (isFibTool) {
+                    FibToolSettingsSection(
+                        drawing = drawing,
+                        onUpdate = onUpdate
+                    )
+                }
+
+                if (isPosTool) {
+                    PositionToolSettingsSection(
+                        drawing = drawing,
+                        decimals = decimals,
+                        onUpdate = onUpdate
+                    )
+                }
+
+                // 6. Exact Coordinates (Prices) — Position tools edit Entry/TP/SL in PositionToolSettingsSection
+                if (drawing.points.isNotEmpty() && !isPosTool) {
                     SectionLabel("EXACT PRICE LEVELS")
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        drawing.points.take(4).forEachIndexed { idx, pt ->
+                        drawing.points.take(4).forEachIndexed { idx, _ ->
                             val inputVal = priceInputs.getOrNull(idx) ?: ""
+                            val ptLabel = when (drawing.tool) {
+                                DrawingTool.FIB_RET -> if (idx == 0) "Start" else "End"
+                                DrawingTool.FIB_EXT -> when (idx) {
+                                    0 -> "Pt A"
+                                    1 -> "Pt B"
+                                    else -> "Pt C"
+                                }
+                                else -> "P${idx + 1}"
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "P${idx + 1}",
+                                    text = ptLabel,
                                     color = YcMuted,
                                     fontFamily = JetBrainsMono,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.width(24.dp)
+                                    modifier = Modifier.width(38.dp)
                                 )
                                 OutlinedTextField(
                                     value = inputVal,
@@ -392,7 +449,7 @@ fun DrawingToolSettingsPopup(
                                         val nextList = priceInputs.toMutableList()
                                         if (idx in nextList.indices) nextList[idx] = raw
                                         priceInputs = nextList
-                                        val parsed = raw.trim().toDoubleOrNull()
+                                        val parsed = raw.replace(",", "").trim().toDoubleOrNull()
                                         if (parsed != null && parsed > 0.0 && parsed.isFinite()) {
                                             val updatedPts = drawing.points.mapIndexed { pIdx, oldPt ->
                                                 if (pIdx == idx) oldPt.copy(price = parsed) else oldPt
@@ -462,14 +519,20 @@ fun DrawingToolSettingsPopup(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(YcCard)
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
                 TextButton(
                     onClick = {
                         customTextDraft = ""
+                        val resetColor = when (drawing.tool) {
+                            DrawingTool.FIB_RET, DrawingTool.FIB_EXT -> 0xFFF5A524L
+                            DrawingTool.LONG_POS, DrawingTool.ARROW_UP -> 0xFF089981L
+                            DrawingTool.SHORT_POS, DrawingTool.ARROW_DOWN -> 0xFFF23645L
+                            else -> 0xFF2962FFL
+                        }
                         onUpdate(
                             drawing.copy(
-                                colorHex = 0xFF2962FFL,
+                                colorHex = resetColor,
                                 strokeWidth = 2f,
                                 lineStyle = DrawingLineStyle.SOLID,
                                 fillAlpha = 0.14f,
@@ -477,15 +540,42 @@ fun DrawingToolSettingsPopup(
                                 customText = "",
                                 locked = false,
                                 extendLeft = false,
-                                extendRight = false
+                                extendRight = false,
+                                fibConfig = null,
+                                positionConfig = null
                             )
                         )
                     },
                     modifier = Modifier.testTag("tool_settings_reset")
                 ) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = YcMuted, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Reset", color = YcMuted, fontSize = 11.sp)
+                    Icon(Icons.Default.RestartAlt, contentDescription = null, tint = YcMuted, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("Reset", color = YcMuted, fontSize = 10.5.sp)
+                }
+
+                if (onSaveDefault != null) {
+                    TextButton(
+                        onClick = {
+                            onSaveDefault(drawing)
+                            savedDefaultFeedback = true
+                        },
+                        modifier = Modifier.testTag("tool_settings_save_default")
+                    ) {
+                        Icon(
+                            Icons.Default.BookmarkAdded,
+                            contentDescription = "Save as default for ${drawing.tool.label}",
+                            tint = if (savedDefaultFeedback) YcPos else YcAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = if (savedDefaultFeedback) "Saved ✓" else "Save Default",
+                            color = if (savedDefaultFeedback) YcPos else YcAccent,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 TextButton(
@@ -495,16 +585,16 @@ fun DrawingToolSettingsPopup(
                     },
                     modifier = Modifier.testTag("tool_settings_delete")
                 ) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = YcNeg, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Delete", color = YcNeg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = YcNeg, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(2.dp))
+                    Text("Del", color = YcNeg, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.testTag("tool_settings_done")
                 ) {
-                    Text("Done", color = YcAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Done", color = YcAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -218,6 +218,7 @@ class AlertsAndDrawingsRepository(
     )
 
     private fun ChartDrawingEntity.toDomain(): ChartDrawing {
+        val tool = DrawingTool.fromId(toolId)
         var lineStyle = com.example.model.DrawingLineStyle.SOLID
         var fillAlpha = 0.14f
         var showLabels = true
@@ -225,6 +226,8 @@ class AlertsAndDrawingsRepository(
         var locked = false
         var extendLeft = false
         var extendRight = false
+        var fibConfig: com.example.model.FibSettingsConfig? = null
+        var positionConfig: com.example.model.PositionSettingsConfig? = null
         val pts = try {
             val trimmed = pointsJson.trim()
             val arr = if (trimmed.startsWith("{")) {
@@ -236,6 +239,12 @@ class AlertsAndDrawingsRepository(
                 locked = root.optBoolean("locked", false)
                 extendLeft = root.optBoolean("extendLeft", false)
                 extendRight = root.optBoolean("extendRight", false)
+                fibConfig = root.optJSONObject("fibConfig")?.let {
+                    com.example.data.local.ChartJsonCodecs.parseFibConfig(it, tool)
+                }
+                positionConfig = root.optJSONObject("positionConfig")?.let {
+                    com.example.data.local.ChartJsonCodecs.parsePositionConfig(it)
+                }
                 root.optJSONArray("pts") ?: JSONArray()
             } else {
                 JSONArray(trimmed)
@@ -253,7 +262,7 @@ class AlertsAndDrawingsRepository(
         return ChartDrawing(
             id = id,
             instrumentKey = instrumentKey,
-            tool = DrawingTool.fromId(toolId),
+            tool = tool,
             points = pts,
             colorHex = colorHex,
             strokeWidth = strokeWidth,
@@ -263,7 +272,9 @@ class AlertsAndDrawingsRepository(
             customText = customText,
             locked = locked,
             extendLeft = extendLeft,
-            extendRight = extendRight
+            extendRight = extendRight,
+            fibConfig = fibConfig,
+            positionConfig = positionConfig
         )
     }
 
@@ -287,6 +298,8 @@ class AlertsAndDrawingsRepository(
             put("locked", locked)
             put("extendLeft", extendLeft)
             put("extendRight", extendRight)
+            fibConfig?.let { put("fibConfig", com.example.data.local.ChartJsonCodecs.encodeFibConfig(it)) }
+            positionConfig?.let { put("positionConfig", com.example.data.local.ChartJsonCodecs.encodePositionConfig(it)) }
         }
         return ChartDrawingEntity(
             id = id,

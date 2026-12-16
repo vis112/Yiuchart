@@ -358,7 +358,8 @@ fun ChartCanvas(
             val persisted = drawings.firstOrNull { it.id == ed.id }
             if (persisted == null || (persisted.points.size == ed.points.size &&
                     persisted.points.indices.all { idx ->
-                        abs(persisted.points[idx].price - ed.points[idx].price) < 1e-8
+                        abs(persisted.points[idx].price - ed.points[idx].price) < 1e-8 &&
+                            abs(persisted.points[idx].barIndex - ed.points[idx].barIndex) < 1e-4f
                     })
             ) {
                 activeEditDrawing = null
@@ -971,6 +972,61 @@ fun ChartCanvas(
                                                             timeForBarIndex(nextRight, data, latestTimeframeMs)
                                                         )
                                                     )
+                                                } else if ((hit.drawing.tool == DrawingTool.LONG_POS || hit.drawing.tool == DrawingTool.SHORT_POS) && startPts.size >= 2) {
+                                                    val baseDrawing = hit.drawing.copy(points = startPts)
+                                                    val g = baseDrawing.resolvedPositionGeometry()
+                                                    var nextLeft = g.leftBar
+                                                    var nextRight = g.rightBar
+                                                    var nextEntry = g.entryPrice
+                                                    var nextTarget = g.targetPrice
+                                                    var nextStop = g.stopPrice
+                                                    val minGap = (nextEntry * 0.0005).coerceAtLeast(1e-8)
+                                                    when (hit.handleIndex) {
+                                                        0 -> {
+                                                            nextLeft = snapped.barIndex
+                                                            if (g.isLong) nextTarget = snapped.price.coerceAtLeast(nextEntry + minGap)
+                                                            else nextStop = snapped.price.coerceAtLeast(nextEntry + minGap)
+                                                        }
+                                                        1 -> {
+                                                            nextRight = snapped.barIndex
+                                                            if (g.isLong) nextTarget = snapped.price.coerceAtLeast(nextEntry + minGap)
+                                                            else nextStop = snapped.price.coerceAtLeast(nextEntry + minGap)
+                                                        }
+                                                        2 -> {
+                                                            nextRight = snapped.barIndex
+                                                            if (g.isLong) nextStop = snapped.price.coerceIn(1e-8, (nextEntry - minGap).coerceAtLeast(1e-8))
+                                                            else nextTarget = snapped.price.coerceIn(1e-8, (nextEntry - minGap).coerceAtLeast(1e-8))
+                                                        }
+                                                        3 -> {
+                                                            nextLeft = snapped.barIndex
+                                                            if (g.isLong) nextStop = snapped.price.coerceIn(1e-8, (nextEntry - minGap).coerceAtLeast(1e-8))
+                                                            else nextTarget = snapped.price.coerceIn(1e-8, (nextEntry - minGap).coerceAtLeast(1e-8))
+                                                        }
+                                                        4 -> {
+                                                            if (g.isLong) nextTarget = snapped.price.coerceAtLeast(nextEntry + minGap)
+                                                            else nextStop = snapped.price.coerceAtLeast(nextEntry + minGap)
+                                                        }
+                                                        5 -> {
+                                                            if (g.isLong) nextStop = snapped.price.coerceIn(1e-8, (nextEntry - minGap).coerceAtLeast(1e-8))
+                                                            else nextTarget = snapped.price.coerceIn(1e-8, (nextEntry - minGap).coerceAtLeast(1e-8))
+                                                        }
+                                                        6 -> { nextLeft = snapped.barIndex }
+                                                        7 -> { nextRight = snapped.barIndex }
+                                                        8 -> {
+                                                            nextEntry = if (g.isLong) {
+                                                                snapped.price.coerceIn(nextStop + minGap, (nextTarget - minGap).coerceAtLeast(nextStop + minGap))
+                                                            } else {
+                                                                snapped.price.coerceIn(nextTarget + minGap, (nextStop - minGap).coerceAtLeast(nextTarget + minGap))
+                                                            }
+                                                        }
+                                                    }
+                                                    val finalL = min(nextLeft, nextRight)
+                                                    val finalR = max(nextLeft, nextRight)
+                                                    listOf(
+                                                        ChartPoint(finalL, nextEntry.coerceAtLeast(1e-8), timeForBarIndex(finalL, data, latestTimeframeMs)),
+                                                        ChartPoint(finalR, nextTarget.coerceAtLeast(1e-8), timeForBarIndex(finalR, data, latestTimeframeMs)),
+                                                        ChartPoint(finalR, nextStop.coerceAtLeast(1e-8), timeForBarIndex(finalR, data, latestTimeframeMs))
+                                                    )
                                                 } else {
                                                     startPts.mapIndexed { idx, pt ->
                                                         if (idx == hit.handleIndex) snapped else pt
@@ -980,14 +1036,30 @@ fun ChartCanvas(
                                                 val dBar = curBar - startBar
                                                 val dPrice = curPrice - startPrice
                                                 val ratio = if (latestSettings.logScale && startPrice > 0) curPrice / startPrice else 1.0
-                                                startPts.map { pt ->
-                                                    val nextP = if (latestSettings.logScale && startPrice > 0) {
-                                                        (pt.price * ratio).coerceAtLeast(1e-8)
+                                                if ((hit.drawing.tool == DrawingTool.LONG_POS || hit.drawing.tool == DrawingTool.SHORT_POS) && startPts.size >= 2) {
+                                                    val g = hit.drawing.copy(points = startPts).resolvedPositionGeometry()
+                                                    fun shiftP(p: Double): Double = if (latestSettings.logScale && startPrice > 0) {
+                                                        (p * ratio).coerceAtLeast(1e-8)
                                                     } else {
-                                                        (pt.price + dPrice).coerceAtLeast(1e-8)
+                                                        (p + dPrice).coerceAtLeast(1e-8)
                                                     }
-                                                    val nextBar = pt.barIndex + dBar
-                                                    ChartPoint(nextBar, nextP, timeForBarIndex(nextBar, data, latestTimeframeMs))
+                                                    val nL = g.leftBar + dBar
+                                                    val nR = g.rightBar + dBar
+                                                    listOf(
+                                                        ChartPoint(nL, shiftP(g.entryPrice), timeForBarIndex(nL, data, latestTimeframeMs)),
+                                                        ChartPoint(nR, shiftP(g.targetPrice), timeForBarIndex(nR, data, latestTimeframeMs)),
+                                                        ChartPoint(nR, shiftP(g.stopPrice), timeForBarIndex(nR, data, latestTimeframeMs))
+                                                    )
+                                                } else {
+                                                    startPts.map { pt ->
+                                                        val nextP = if (latestSettings.logScale && startPrice > 0) {
+                                                            (pt.price * ratio).coerceAtLeast(1e-8)
+                                                        } else {
+                                                            (pt.price + dPrice).coerceAtLeast(1e-8)
+                                                        }
+                                                        val nextBar = pt.barIndex + dBar
+                                                        ChartPoint(nextBar, nextP, timeForBarIndex(nextBar, data, latestTimeframeMs))
+                                                    }
                                                 }
                                             }
                                             latestEdited = hit.drawing.copy(points = nextPts)
@@ -3390,6 +3462,17 @@ private fun findHitDrawing(
                     }
                 }
                 if (bestIdx != null) return DrawingHit(d, bestIdx)
+            } else if ((d.tool == DrawingTool.LONG_POS || d.tool == DrawingTool.SHORT_POS) && d.points.size >= 2) {
+                var bestIdx: Int? = null
+                var bestDist = handleTol
+                positionHandles(d, plotW, xOf, yOf).forEach { (idx, center) ->
+                    val dist = hypot(pos.x - center.x, pos.y - center.y)
+                    if (dist <= bestDist) {
+                        bestDist = dist
+                        bestIdx = idx
+                    }
+                }
+                if (bestIdx != null) return DrawingHit(d, bestIdx)
             } else {
                 var bestIdx: Int? = null
                 var bestDist = handleTol
@@ -3519,17 +3602,13 @@ private fun findHitDrawing(
             }
             DrawingTool.LONG_POS, DrawingTool.SHORT_POS -> {
                 if (pts.size < 2) false else {
-                    val isLong = d.tool == DrawingTool.LONG_POS
-                    val entry = pts[0].price
-                    val reward = abs(pts[1].price - entry).coerceAtLeast(entry * 0.002)
-                    val target = if (isLong) entry + reward else max(1e-6, entry - reward)
-                    val stop = if (isLong) max(1e-6, entry - reward * 0.5) else entry + reward * 0.5
-                    val rawL = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex))
-                    val rawR = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), rawL + 120f)
+                    val g = d.resolvedPositionGeometry()
+                    val rawL = xOf(g.leftBar)
+                    val rawR = max(xOf(g.rightBar), rawL + 6f)
                     val xLeft = (if (d.extendLeft) 0f else rawL) - bodyTol
                     val xRight = (if (d.extendRight) plotW else rawR) + bodyTol
-                    val yTop = min(yOf(target), yOf(stop)) - bodyTol
-                    val yBot = max(yOf(target), yOf(stop)) + bodyTol
+                    val yTop = min(yOf(g.targetPrice), yOf(g.stopPrice)) - bodyTol
+                    val yBot = max(yOf(g.targetPrice), yOf(g.stopPrice)) + bodyTol
                     pos.x in xLeft..xRight && pos.y in yTop..yBot
                 }
             }
@@ -3606,8 +3685,9 @@ private fun findHitDrawing(
                     val baseHit = distPointToSegment(pos, sBase, eBase) <= bodyTol
                     if (pts.size >= 3) {
                         val baseDy = yOf(pts[2].price) - ((y1 + y2) / 2f)
-                        baseHit || listOf(0.382f, 0.618f, 1.0f, 1.618f).any { r ->
-                            val dy = baseDy * r
+                        val enabledLvls = d.resolvedFibConfig().levels.filter { it.enabled }
+                        baseHit || enabledLvls.any { lvl ->
+                            val dy = baseDy * lvl.ratio.toFloat()
                             distPointToSegment(pos, Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy)) <= bodyTol
                         }
                     } else baseHit
@@ -3648,16 +3728,26 @@ private fun findHitDrawing(
             }
             DrawingTool.FIB_RET, DrawingTool.FIB_EXT -> {
                 if (pts.size < 2) false else {
+                    val cfg = d.resolvedFibConfig()
                     val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts.last().barIndex)
-                    val rawL = min(x1, x2); val rawR = max(max(x1, x2), rawL + 110f)
+                    val rawL = min(x1, x2); val rawR = max(max(x1, x2), rawL + 36f)
                     val l = (if (d.extendLeft) 0f else rawL) - bodyTol
                     val r = (if (d.extendRight) plotW else rawR) + bodyTol
                     val ys = pts.map { yOf(it.price) }.toMutableList()
-                    if (d.tool == DrawingTool.FIB_EXT) {
+                    val enabledLevels = cfg.levels.filter { it.enabled }
+                    if (d.tool == DrawingTool.FIB_RET) {
+                        val pStart = if (cfg.reverse) pts[1].price else pts[0].price
+                        val pEnd = if (cfg.reverse) pts[0].price else pts[1].price
+                        enabledLevels.forEach { lvl ->
+                            ys.add(yOf(pEnd + (pStart - pEnd) * lvl.ratio))
+                        }
+                    } else {
                         val baseDiff = pts[1].price - pts[0].price
+                        val dirDiff = if (cfg.reverse) -baseDiff else baseDiff
                         val anchor = if (pts.size >= 3) pts[2].price else pts[1].price
-                        ys.add(yOf(anchor))
-                        ys.add(yOf(anchor + baseDiff * 2.0))
+                        enabledLevels.forEach { lvl ->
+                            ys.add(yOf(anchor + dirDiff * lvl.ratio))
+                        }
                     }
                     val t = ys.min() - bodyTol; val b = ys.max() + bodyTol
                     pos.x in l..r && pos.y in t..b
@@ -3667,8 +3757,14 @@ private fun findHitDrawing(
                 if (pts.size < 2) false else {
                     val unitBars = max(1f, abs(pts[1].barIndex - pts[0].barIndex))
                     val dir = if (pts[1].barIndex >= pts[0].barIndex) 1f else -1f
-                    listOf(0, 1, 2, 3, 5, 8, 13, 21, 34).any { f ->
-                        val bx = xOf(pts[0].barIndex + dir * unitBars * f)
+                    val anchorHit = distPointToSegment(
+                        pos,
+                        Offset(xOf(pts[0].barIndex), yOf(pts[0].price)),
+                        Offset(xOf(pts[1].barIndex), yOf(pts[1].price))
+                    ) <= bodyTol
+                    val enabledLevels = d.resolvedFibConfig().levels.filter { it.enabled }
+                    anchorHit || enabledLevels.any { lvl ->
+                        val bx = xOf(pts[0].barIndex + dir * unitBars * lvl.ratio.toFloat())
                         bx in 0f..plotW && abs(pos.x - bx) <= bodyTol
                     }
                 }
@@ -3777,6 +3873,53 @@ private fun DrawScope.drawChartDrawings(
                             drawCircle(palette.bg, radius = 7.5.dp.toPx(), center = center)
                             drawCircle(palette.accent, radius = 7.5.dp.toPx(), center = center, style = Stroke(2.2f))
                             drawCircle(col, radius = 4.0.dp.toPx(), center = center)
+                        }
+                    }
+                }
+            } else if (isSelected && (d.tool == DrawingTool.LONG_POS || d.tool == DrawingTool.SHORT_POS) && pts.size >= 2) {
+                val pCfg = d.resolvedPositionConfig()
+                val isLong = d.tool == DrawingTool.LONG_POS
+                val handles = positionHandles(d, plotW, xOf, yOf)
+                handles.forEach { (hIdx, center) ->
+                    val hColor = when (hIdx) {
+                        0, 1, 4 -> Color(if (isLong) pCfg.profitColorHex else pCfg.stopColorHex)
+                        2, 3, 5 -> Color(if (isLong) pCfg.stopColorHex else pCfg.profitColorHex)
+                        8 -> if (pCfg.entryColorHex != 0L) Color(pCfg.entryColorHex) else palette.ink
+                        else -> palette.accent
+                    }
+                    when (hIdx) {
+                        4, 5, 8 -> {
+                            val pw = 14.dp.toPx()
+                            val ph = 6.8.dp.toPx()
+                            val tl = Offset(center.x - pw * 0.5f, center.y - ph * 0.5f)
+                            val cr = CornerRadius(ph * 0.5f, ph * 0.5f)
+                            drawRoundRect(palette.bg, topLeft = tl, size = Size(pw, ph), cornerRadius = cr)
+                            drawRoundRect(palette.accent, topLeft = tl, size = Size(pw, ph), cornerRadius = cr, style = Stroke(2.0f))
+                            drawRoundRect(
+                                hColor,
+                                topLeft = Offset(tl.x + 2.4.dp.toPx(), tl.y + 1.6.dp.toPx()),
+                                size = Size(pw - 4.8.dp.toPx(), ph - 3.2.dp.toPx()),
+                                cornerRadius = cr
+                            )
+                        }
+                        6, 7 -> {
+                            val pw = 6.8.dp.toPx()
+                            val ph = 14.dp.toPx()
+                            val tl = Offset(center.x - pw * 0.5f, center.y - ph * 0.5f)
+                            val cr = CornerRadius(pw * 0.5f, pw * 0.5f)
+                            drawRoundRect(palette.bg, topLeft = tl, size = Size(pw, ph), cornerRadius = cr)
+                            drawRoundRect(palette.accent, topLeft = tl, size = Size(pw, ph), cornerRadius = cr, style = Stroke(2.0f))
+                            drawRoundRect(
+                                hColor,
+                                topLeft = Offset(tl.x + 1.6.dp.toPx(), tl.y + 2.4.dp.toPx()),
+                                size = Size(pw - 3.2.dp.toPx(), ph - 4.8.dp.toPx()),
+                                cornerRadius = cr
+                            )
+                        }
+                        else -> {
+                            drawCircle(palette.bg, radius = 7.5.dp.toPx(), center = center)
+                            drawCircle(palette.accent, radius = 7.5.dp.toPx(), center = center, style = Stroke(2.2f))
+                            drawCircle(hColor, radius = 4.0.dp.toPx(), center = center)
                         }
                     }
                 }
@@ -4070,51 +4213,93 @@ private fun DrawScope.drawChartDrawings(
                 }
             }
             DrawingTool.FIB_RET -> if (pts.size >= 2) {
+                val cfg = d.resolvedFibConfig()
                 val x1 = xOf(pts[0].barIndex); val x2 = xOf(pts[1].barIndex)
-                val rawLeft = min(x1, x2); val rawRight = max(max(x1, x2), rawLeft + 90f)
+                val y1 = yOf(pts[0].price); val y2 = yOf(pts[1].price)
+                val rawLeft = min(x1, x2); val rawRight = max(max(x1, x2), rawLeft + 36f)
                 val left = if (d.extendLeft) 0f else rawLeft
                 val right = if (d.extendRight) plotW else rawRight
-                val pStart = pts[0].price; val pEnd = pts[1].price
-                val fibs = listOf(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
-                val fibColors = listOf(0xFF929DADL, 0xFFF23645L, 0xFFF5A524L, 0xFF089981L, 0xFF26C6DAL, 0xFF2962FFL, 0xFFAB47BCL)
-                fibs.forEachIndexed { idx, ratio ->
-                    val fp = pEnd + (pStart - pEnd) * ratio
+                if (cfg.showTrendLine) {
+                    drawLine(
+                        col.copy(alpha = 0.72f),
+                        Offset(x1, y1),
+                        Offset(x2, y2),
+                        strokeWidth = 1.3f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                    )
+                }
+                val pStart = if (cfg.reverse) pts[1].price else pts[0].price
+                val pEnd = if (cfg.reverse) pts[0].price else pts[1].price
+                val enabledLevels = cfg.levels.filter { it.enabled }.sortedBy { it.ratio }
+                var prevFy: Float? = null
+                enabledLevels.forEach { lvl ->
+                    val fp = pEnd + (pStart - pEnd) * lvl.ratio
                     val fy = yOf(fp)
-                    val fc = Color(fibColors[idx])
-                    if (idx > 0 && fillA > 0.005f) {
-                        val prevFy = yOf(pEnd + (pStart - pEnd) * fibs[idx - 1])
-                        drawRect(fc.copy(alpha = fillA * 0.45f), Offset(left, min(fy, prevFy)), Size(right - left, abs(fy - prevFy)))
+                    val fc = if (cfg.useSingleColor) col else Color(lvl.colorHex)
+                    if (cfg.showBackground && prevFy != null && fillA > 0.005f) {
+                        val pFy = prevFy!!
+                        drawRect(fc.copy(alpha = fillA * 0.45f), Offset(left, min(fy, pFy)), Size(right - left, abs(fy - pFy)))
                     }
-                    drawLine(fc, Offset(left, fy), Offset(right, fy), strokeWidth = (d.strokeWidth * 0.7f).coerceAtLeast(1.2f), pathEffect = dashEffect)
-                    if (d.showLabels) {
-                        val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
+                    prevFy = fy
+                    drawLine(fc, Offset(left, fy), Offset(right, fy), strokeWidth = (d.strokeWidth * 0.75f).coerceAtLeast(1.2f), pathEffect = dashEffect)
+                    if (d.showLabels && (cfg.showRatios || cfg.showPrices)) {
+                        val ratioStr = if (cfg.showRatios) formatFibRatioLabel(lvl.ratio, cfg.labelsAsPercent) else ""
+                        val priceStr = if (cfg.showPrices) "(${ExchangeCatalogData.formatPrice(fp, decimals)})" else ""
+                        val lbl = listOf(ratioStr, priceStr).filter { it.isNotEmpty() }.joinToString(" ")
                         val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
-                        drawText(m, topLeft = Offset(max(left, 0f) + 4f, fy - m.size.height - 2f))
+                        val tx = if (cfg.labelsOnRight) {
+                            (min(right, plotW) - m.size.width - 4f).coerceAtLeast(4f)
+                        } else {
+                            max(left, 0f) + 4f
+                        }
+                        drawText(m, topLeft = Offset(tx, fy - m.size.height - 2f))
                     }
                 }
             }
             DrawingTool.FIB_EXT -> if (pts.size >= 2) {
+                val cfg = d.resolvedFibConfig()
                 val rawLeft = min(xOf(pts[0].barIndex), xOf(pts.last().barIndex))
-                val rawRight = max(max(xOf(pts[0].barIndex), xOf(pts.last().barIndex)), rawLeft + 110f)
+                val rawRight = max(max(xOf(pts[0].barIndex), xOf(pts.last().barIndex)), rawLeft + 36f)
                 val xLeft = if (d.extendLeft) 0f else rawLeft
                 val xRight = if (d.extendRight) plotW else rawRight
+                if (cfg.showTrendLine) {
+                    val trendDash = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                    drawLine(col.copy(alpha = 0.72f), Offset(xOf(pts[0].barIndex), yOf(pts[0].price)), Offset(xOf(pts[1].barIndex), yOf(pts[1].price)), 1.3f, pathEffect = trendDash)
+                    if (pts.size >= 3) {
+                        drawLine(col.copy(alpha = 0.72f), Offset(xOf(pts[1].barIndex), yOf(pts[1].price)), Offset(xOf(pts[2].barIndex), yOf(pts[2].price)), 1.3f, pathEffect = trendDash)
+                    }
+                }
                 val baseDiff = pts[1].price - pts[0].price
+                val dirDiff = if (cfg.reverse) -baseDiff else baseDiff
                 val anchor = if (pts.size >= 3) pts[2].price else pts[1].price
-                val extRatios = listOf(0.0, 0.382, 0.618, 1.0, 1.272, 1.618, 2.0)
-                val extColors = listOf(0xFF929DADL, 0xFFF5A524L, 0xFF089981L, 0xFF2962FFL, 0xFF26C6DAL, 0xFFAB47BCL, 0xFFEC407AL)
-                extRatios.forEachIndexed { idx, ratio ->
-                    val fp = anchor + baseDiff * ratio
+                val enabledLevels = cfg.levels.filter { it.enabled }.sortedBy { it.ratio }
+                var prevFy: Float? = null
+                enabledLevels.forEach { lvl ->
+                    val fp = anchor + dirDiff * lvl.ratio
                     val fy = yOf(fp)
-                    val fc = Color(extColors[idx])
-                    drawLine(fc, Offset(xLeft, fy), Offset(xRight, fy), strokeWidth = (d.strokeWidth * 0.7f).coerceAtLeast(1.2f), pathEffect = dashEffect)
-                    if (d.showLabels) {
-                        val lbl = "${"%.3f".format(ratio).trimEnd('0').trimEnd('.')} (${ExchangeCatalogData.formatPrice(fp, decimals)})"
+                    val fc = if (cfg.useSingleColor) col else Color(lvl.colorHex)
+                    if (cfg.showBackground && prevFy != null && fillA > 0.005f) {
+                        val pFy = prevFy!!
+                        drawRect(fc.copy(alpha = fillA * 0.42f), Offset(xLeft, min(fy, pFy)), Size(xRight - xLeft, abs(fy - pFy)))
+                    }
+                    prevFy = fy
+                    drawLine(fc, Offset(xLeft, fy), Offset(xRight, fy), strokeWidth = (d.strokeWidth * 0.75f).coerceAtLeast(1.2f), pathEffect = dashEffect)
+                    if (d.showLabels && (cfg.showRatios || cfg.showPrices)) {
+                        val ratioStr = if (cfg.showRatios) formatFibRatioLabel(lvl.ratio, cfg.labelsAsPercent) else ""
+                        val priceStr = if (cfg.showPrices) "(${ExchangeCatalogData.formatPrice(fp, decimals)})" else ""
+                        val lbl = listOf(ratioStr, priceStr).filter { it.isNotEmpty() }.joinToString(" ")
                         val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
-                        drawText(m, topLeft = Offset(max(xLeft, 0f) + 4f, fy - m.size.height - 2f))
+                        val tx = if (cfg.labelsOnRight) {
+                            (min(xRight, plotW) - m.size.width - 4f).coerceAtLeast(4f)
+                        } else {
+                            max(xLeft, 0f) + 4f
+                        }
+                        drawText(m, topLeft = Offset(tx, fy - m.size.height - 2f))
                     }
                 }
             }
             DrawingTool.FIB_CHANNEL -> if (pts.size >= 2) {
+                val cfg = d.resolvedFibConfig()
                 val x1 = xOf(pts[0].barIndex); val y1 = yOf(pts[0].price)
                 val x2 = xOf(pts[1].barIndex); val y2 = yOf(pts[1].price)
                 val extLen = max(plotW, mainH) * 2.5f + 1600f
@@ -4122,22 +4307,63 @@ private fun DrawScope.drawChartDrawings(
                 drawLine(col, sBase, eBase, strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (pts.size >= 3) {
                     val baseDy = yOf(pts[2].price) - ((y1 + y2) / 2f)
-                    listOf(0.382f, 0.618f, 1.0f, 1.618f).forEach { r ->
-                        val dy = baseDy * r
-                        drawLine(col.copy(alpha = 0.78f), Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy), strokeWidth = 1.2f, pathEffect = dashEffect)
+                    val enabledLevels = cfg.levels.filter { it.enabled }.sortedBy { it.ratio }
+                    var prevDy = 0f
+                    enabledLevels.forEachIndexed { idx, lvl ->
+                        val dy = (baseDy * lvl.ratio).toFloat()
+                        val fc = if (cfg.useSingleColor) col.copy(alpha = 0.85f) else Color(lvl.colorHex)
+                        if (cfg.showBackground && fillA > 0.005f) {
+                            val band = Path().apply {
+                                moveTo(sBase.x, sBase.y + prevDy); lineTo(eBase.x, eBase.y + prevDy)
+                                lineTo(eBase.x, eBase.y + dy); lineTo(sBase.x, sBase.y + dy); close()
+                            }
+                            drawPath(band, fc.copy(alpha = fillA * 0.4f))
+                        }
+                        prevDy = dy
+                        drawLine(fc, Offset(sBase.x, sBase.y + dy), Offset(eBase.x, eBase.y + dy), strokeWidth = (d.strokeWidth * 0.75f).coerceAtLeast(1.2f), pathEffect = dashEffect)
+                        if (d.showLabels && cfg.showRatios) {
+                            val lbl = formatFibRatioLabel(lvl.ratio, cfg.labelsAsPercent)
+                            val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
+                            val lx = if (cfg.labelsOnRight) x2 - m.size.width - 4f else x1 + 4f
+                            val ly = (if (cfg.labelsOnRight) y2 else y1) + dy - m.size.height - 2f
+                            drawText(m, topLeft = Offset(lx.coerceIn(4f, max(4f, plotW - m.size.width - 4f)), ly))
+                        }
                     }
                 }
             }
             DrawingTool.FIB_TIME -> if (pts.size >= 2) {
+                val cfg = d.resolvedFibConfig()
                 val unitBars = max(1f, abs(pts[1].barIndex - pts[0].barIndex))
                 val dir = if (pts[1].barIndex >= pts[0].barIndex) 1f else -1f
-                listOf(0, 1, 2, 3, 5, 8, 13, 21, 34).forEach { f ->
-                    val bx = xOf(pts[0].barIndex + dir * unitBars * f)
+                if (cfg.showTrendLine) {
+                    drawLine(
+                        col.copy(alpha = 0.72f),
+                        Offset(xOf(pts[0].barIndex), yOf(pts[0].price)),
+                        Offset(xOf(pts[1].barIndex), yOf(pts[1].price)),
+                        strokeWidth = 1.3f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f))
+                    )
+                }
+                val enabledLevels = cfg.levels.filter { it.enabled }.sortedBy { it.ratio }
+                var prevBx: Float? = null
+                enabledLevels.forEach { lvl ->
+                    val bx = xOf(pts[0].barIndex + dir * unitBars * lvl.ratio.toFloat())
+                    val fc = if (cfg.useSingleColor) col.copy(alpha = 0.85f) else Color(lvl.colorHex)
+                    if (cfg.showBackground && prevBx != null && fillA > 0.005f) {
+                        val pBx = prevBx!!
+                        val zL = min(pBx, bx).coerceIn(0f, plotW)
+                        val zR = max(pBx, bx).coerceIn(0f, plotW)
+                        if (zR > zL) {
+                            drawRect(fc.copy(alpha = fillA * 0.35f), Offset(zL, 0f), Size(zR - zL, mainH))
+                        }
+                    }
+                    prevBx = bx
                     if (bx in 0f..plotW) {
-                        drawLine(col.copy(alpha = 0.75f), Offset(bx, 0f), Offset(bx, mainH), strokeWidth = 1.2f, pathEffect = dashEffect)
-                        if (d.showLabels) {
-                            val m = textMeasurer.measure(f.toString(), TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = col))
-                            drawText(m, topLeft = Offset(bx + 3f, 6f))
+                        drawLine(fc, Offset(bx, 0f), Offset(bx, mainH), strokeWidth = (d.strokeWidth * 0.75f).coerceAtLeast(1.2f), pathEffect = dashEffect)
+                        if (d.showLabels && cfg.showRatios) {
+                            val lbl = formatFibRatioLabel(lvl.ratio, false)
+                            val m = textMeasurer.measure(lbl, TextStyle(fontFamily = JetBrainsMono, fontSize = 9.sp, color = fc))
+                            drawText(m, topLeft = Offset((bx + 3f).coerceAtMost(max(4f, plotW - m.size.width - 4f)), 6f))
                         }
                     }
                 }
@@ -4225,27 +4451,52 @@ private fun DrawScope.drawChartDrawings(
                 }
             }
             DrawingTool.LONG_POS, DrawingTool.SHORT_POS -> if (pts.size >= 2) {
-                val isLong = d.tool == DrawingTool.LONG_POS
-                val entry = pts[0].price
-                val reward = abs(pts[1].price - entry).coerceAtLeast(entry * 0.002)
-                val target = if (isLong) entry + reward else max(1e-6, entry - reward)
-                val stop = if (isLong) max(1e-6, entry - reward * 0.5) else entry + reward * 0.5
-                val rawLeft = min(xOf(pts[0].barIndex), xOf(pts[1].barIndex))
-                val rawRight = max(max(xOf(pts[0].barIndex), xOf(pts[1].barIndex)), rawLeft + 120f)
+                val g = d.resolvedPositionGeometry()
+                val pCfg = d.resolvedPositionConfig()
+                val profitCol = Color(pCfg.profitColorHex)
+                val stopCol = Color(pCfg.stopColorHex)
+                val entryCol = if (pCfg.entryColorHex != 0L) Color(pCfg.entryColorHex) else palette.ink
+                val rawLeft = xOf(g.leftBar)
+                val rawRight = max(xOf(g.rightBar), rawLeft + 6f)
                 val xLeft = if (d.extendLeft) 0f else rawLeft
                 val xRight = if (d.extendRight) plotW else rawRight
-                val yEntry = yOf(entry); val yTarget = yOf(target); val yStop = yOf(stop)
+                val boxW = (xRight - xLeft).coerceAtLeast(1f)
+                val yEntry = yOf(g.entryPrice); val yTarget = yOf(g.targetPrice); val yStop = yOf(g.stopPrice)
                 val posAlpha = (fillA * 1.5f).coerceIn(0.05f, 0.55f)
                 val profitTop = min(yEntry, yTarget); val profitH = abs(yTarget - yEntry)
-                drawRect(palette.pos.copy(alpha = posAlpha), Offset(xLeft, profitTop), Size(xRight - xLeft, profitH))
-                drawRect(palette.pos, Offset(xLeft, profitTop), Size(xRight - xLeft, profitH), style = Stroke(1.2f, pathEffect = dashEffect))
+                drawRect(profitCol.copy(alpha = posAlpha), Offset(xLeft, profitTop), Size(boxW, profitH))
+                drawRect(profitCol, Offset(xLeft, profitTop), Size(boxW, profitH), style = Stroke(1.2f, pathEffect = dashEffect))
                 val stopTop = min(yEntry, yStop); val stopH = abs(yStop - yEntry)
-                drawRect(palette.neg.copy(alpha = posAlpha), Offset(xLeft, stopTop), Size(xRight - xLeft, stopH))
-                drawRect(palette.neg, Offset(xLeft, stopTop), Size(xRight - xLeft, stopH), style = Stroke(1.2f, pathEffect = dashEffect))
-                drawLine(palette.ink, Offset(xLeft, yEntry), Offset(xRight, yEntry), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
+                drawRect(stopCol.copy(alpha = posAlpha), Offset(xLeft, stopTop), Size(boxW, stopH))
+                drawRect(stopCol, Offset(xLeft, stopTop), Size(boxW, stopH), style = Stroke(1.2f, pathEffect = dashEffect))
+                drawLine(entryCol, Offset(xLeft, yEntry), Offset(xRight, yEntry), strokeWidth = d.strokeWidth, pathEffect = dashEffect)
                 if (d.showLabels) {
-                    val rr = reward / max(1e-9, abs(entry - stop))
-                    drawSmallTag("${if (isLong) "LONG" else "SHORT"} · R:R ${"%.1f".format(rr)}", max(xLeft, 0f) + 4f, yEntry - 20f, if (isLong) palette.pos else palette.neg)
+                    val riskAmt = pCfg.accountSize * (pCfg.riskPercent / 100.0)
+                    val qty = if (g.risk > 1e-12) riskAmt / g.risk else 0.0
+                    val rewardAmt = qty * g.reward
+                    val tagX = max(xLeft, 0f) + 4f
+                    val entryLbl = if (pCfg.compactStats) {
+                        "${if (g.isLong) "LONG" else "SHORT"} · R:R ${"%.2f".format(g.riskReward)}"
+                    } else {
+                        "${if (g.isLong) "LONG" else "SHORT"} · R:R ${"%.2f".format(g.riskReward)} · Qty ${formatPositionQty(qty)}"
+                    }
+                    drawSmallTag(entryLbl, tagX, yEntry - 11f, if (g.isLong) profitCol else stopCol)
+                    if (pCfg.showTargetStopTags) {
+                        val tpLbl = if (pCfg.compactStats) {
+                            "TP ${ExchangeCatalogData.formatPrice(g.targetPrice, decimals)} (${"%+.2f".format(g.targetPct)}%)"
+                        } else {
+                            "TP ${ExchangeCatalogData.formatPrice(g.targetPrice, decimals)} (${"%+.2f".format(g.targetPct)}% · +$${"%.0f".format(rewardAmt)})"
+                        }
+                        val slLbl = if (pCfg.compactStats) {
+                            "SL ${ExchangeCatalogData.formatPrice(g.stopPrice, decimals)} (${"%+.2f".format(g.stopPct)}%)"
+                        } else {
+                            "SL ${ExchangeCatalogData.formatPrice(g.stopPrice, decimals)} (${"%+.2f".format(g.stopPct)}% · -$${"%.0f".format(riskAmt)})"
+                        }
+                        val tpY = if (g.isLong) yTarget - 20f else yTarget + 4f
+                        val slY = if (g.isLong) yStop + 4f else yStop - 20f
+                        drawSmallTag(tpLbl, tagX, tpY, profitCol, profitCol.copy(alpha = 0.88f), Color.White)
+                        drawSmallTag(slLbl, tagX, slY, stopCol, stopCol.copy(alpha = 0.88f), Color.White)
+                    }
                 }
             }
             DrawingTool.PRICE_RANGE -> if (pts.size >= 2) {
@@ -4368,5 +4619,57 @@ private fun rectangleHandles(
         }
         if (!d.extendLeft && rectH >= minEdgePx) add(6 to Offset(xLeft, midY))
         if (!d.extendRight && rectH >= minEdgePx) add(7 to Offset(xRight, midY))
+    }
+}
+
+private fun positionHandles(
+    d: ChartDrawing,
+    plotW: Float,
+    xOf: (Float) -> Float,
+    yOf: (Double) -> Float
+): List<Pair<Int, Offset>> {
+    if (d.points.size < 2) return emptyList()
+    val g = d.resolvedPositionGeometry()
+    val xLeft = xOf(g.leftBar)
+    val xRight = xOf(g.rightBar)
+    val yEntry = yOf(g.entryPrice)
+    val yTarget = yOf(g.targetPrice)
+    val yStop = yOf(g.stopPrice)
+    val yTop = min(yTarget, yStop)
+    val yBot = max(yTarget, yStop)
+    val visLeft = if (d.extendLeft) 0f else xLeft.coerceIn(0f, plotW)
+    val visRight = if (d.extendRight) plotW else xRight.coerceIn(0f, plotW)
+    val midX = if (d.extendLeft || d.extendRight) (visLeft + visRight) * 0.5f else (xLeft + xRight) * 0.5f
+
+    return buildList {
+        if (!d.extendLeft) add(0 to Offset(xLeft, yTop))
+        if (!d.extendRight) add(1 to Offset(xRight, yTop))
+        if (!d.extendRight) add(2 to Offset(xRight, yBot))
+        if (!d.extendLeft) add(3 to Offset(xLeft, yBot))
+        add(4 to Offset(midX, yTop))
+        add(5 to Offset(midX, yBot))
+        if (!d.extendLeft) add(6 to Offset(xLeft, yEntry))
+        if (!d.extendRight) add(7 to Offset(xRight, yEntry))
+        add(8 to Offset(midX, yEntry))
+    }
+}
+
+private fun formatFibRatioLabel(ratio: Double, asPercent: Boolean): String {
+    return if (asPercent) {
+        val pct = ratio * 100.0
+        val raw = String.format(Locale.US, "%.2f", pct).trimEnd('0').trimEnd('.')
+        "$raw%"
+    } else {
+        val raw = String.format(Locale.US, "%.3f", ratio).trimEnd('0').trimEnd('.')
+        if (raw == "-0") "0" else raw
+    }
+}
+
+private fun formatPositionQty(qty: Double): String {
+    if (!qty.isFinite() || qty <= 0.0) return "0"
+    return when {
+        qty >= 1000.0 -> String.format(Locale.US, "%.0f", qty)
+        qty >= 10.0 -> String.format(Locale.US, "%.2f", qty)
+        else -> String.format(Locale.US, "%.4f", qty)
     }
 }

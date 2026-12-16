@@ -489,6 +489,115 @@ enum class DrawingLineStyle(val id: String, val label: String) {
     }
 }
 
+data class FibLevelConfig(
+    val ratio: Double,
+    val enabled: Boolean = true,
+    val colorHex: Long = 0xFF2962FFL
+)
+
+data class FibSettingsConfig(
+    val levels: List<FibLevelConfig> = defaultRetracementLevels(),
+    val showPrices: Boolean = true,
+    val showRatios: Boolean = true,
+    val labelsAsPercent: Boolean = false,
+    val showTrendLine: Boolean = true,
+    val reverse: Boolean = false,
+    val useSingleColor: Boolean = false,
+    val labelsOnRight: Boolean = false,
+    val showBackground: Boolean = true
+) {
+    companion object {
+        fun defaultRetracementLevels(): List<FibLevelConfig> = listOf(
+            FibLevelConfig(0.0, true, 0xFF929DADL),
+            FibLevelConfig(0.236, true, 0xFFF23645L),
+            FibLevelConfig(0.382, true, 0xFFF5A524L),
+            FibLevelConfig(0.5, true, 0xFF089981L),
+            FibLevelConfig(0.618, true, 0xFF26C6DAL),
+            FibLevelConfig(0.786, true, 0xFF2962FFL),
+            FibLevelConfig(1.0, true, 0xFFAB47BCL)
+        )
+
+        fun defaultExtensionLevels(): List<FibLevelConfig> = listOf(
+            FibLevelConfig(0.0, true, 0xFF929DADL),
+            FibLevelConfig(0.382, true, 0xFFF5A524L),
+            FibLevelConfig(0.618, true, 0xFF089981L),
+            FibLevelConfig(1.0, true, 0xFF2962FFL),
+            FibLevelConfig(1.272, true, 0xFF26C6DAL),
+            FibLevelConfig(1.618, true, 0xFFAB47BCL),
+            FibLevelConfig(2.0, true, 0xFFEC407AL)
+        )
+
+        fun defaultChannelLevels(): List<FibLevelConfig> = listOf(
+            FibLevelConfig(0.382, true, 0xFFF5A524L),
+            FibLevelConfig(0.618, true, 0xFF089981L),
+            FibLevelConfig(1.0, true, 0xFF2962FFL),
+            FibLevelConfig(1.618, true, 0xFFAB47BCL)
+        )
+
+        fun defaultTimeZoneLevels(): List<FibLevelConfig> = listOf(
+            FibLevelConfig(0.0, true, 0xFFF5A524L),
+            FibLevelConfig(1.0, true, 0xFFF5A524L),
+            FibLevelConfig(2.0, true, 0xFFF5A524L),
+            FibLevelConfig(3.0, true, 0xFFF5A524L),
+            FibLevelConfig(5.0, true, 0xFFF5A524L),
+            FibLevelConfig(8.0, true, 0xFFF5A524L),
+            FibLevelConfig(13.0, true, 0xFFF5A524L),
+            FibLevelConfig(21.0, true, 0xFFF5A524L),
+            FibLevelConfig(34.0, true, 0xFFF5A524L)
+        )
+
+        fun defaultFor(tool: DrawingTool): FibSettingsConfig = when (tool) {
+            DrawingTool.FIB_EXT -> FibSettingsConfig(
+                levels = defaultExtensionLevels(),
+                showBackground = false
+            )
+            DrawingTool.FIB_CHANNEL -> FibSettingsConfig(
+                levels = defaultChannelLevels(),
+                showPrices = false,
+                useSingleColor = true,
+                showBackground = false
+            )
+            DrawingTool.FIB_TIME -> FibSettingsConfig(
+                levels = defaultTimeZoneLevels(),
+                showPrices = false,
+                showTrendLine = false,
+                useSingleColor = true,
+                showBackground = false
+            )
+            else -> FibSettingsConfig(
+                levels = defaultRetracementLevels(),
+                showBackground = true
+            )
+        }
+    }
+}
+
+data class PositionSettingsConfig(
+    val accountSize: Double = 10_000.0,
+    val riskPercent: Double = 1.0,
+    val defaultRiskReward: Double = 2.0,
+    val profitColorHex: Long = 0xFF089981L,
+    val stopColorHex: Long = 0xFFF23645L,
+    val entryColorHex: Long = 0L,
+    val compactStats: Boolean = false,
+    val showTargetStopTags: Boolean = true
+)
+
+data class PositionGeometry(
+    val isLong: Boolean,
+    val leftBar: Float,
+    val rightBar: Float,
+    val entryPrice: Double,
+    val targetPrice: Double,
+    val stopPrice: Double
+) {
+    val reward: Double get() = kotlin.math.abs(targetPrice - entryPrice)
+    val risk: Double get() = kotlin.math.abs(entryPrice - stopPrice)
+    val riskReward: Double get() = if (risk > 1e-12) reward / risk else 0.0
+    val targetPct: Double get() = if (entryPrice > 1e-12) ((targetPrice - entryPrice) / entryPrice) * 100.0 else 0.0
+    val stopPct: Double get() = if (entryPrice > 1e-12) ((stopPrice - entryPrice) / entryPrice) * 100.0 else 0.0
+}
+
 data class ChartDrawing(
     val id: String,
     val instrumentKey: String,
@@ -502,8 +611,62 @@ data class ChartDrawing(
     val customText: String = "",
     val locked: Boolean = false,
     val extendLeft: Boolean = false,
-    val extendRight: Boolean = false
-)
+    val extendRight: Boolean = false,
+    val fibConfig: FibSettingsConfig? = null,
+    val positionConfig: PositionSettingsConfig? = null
+) {
+    fun resolvedFibConfig(): FibSettingsConfig = fibConfig ?: FibSettingsConfig.defaultFor(tool)
+
+    fun resolvedPositionConfig(): PositionSettingsConfig = positionConfig ?: PositionSettingsConfig()
+
+    fun resolvedPositionGeometry(): PositionGeometry {
+        val isLong = tool != DrawingTool.SHORT_POS
+        val posCfg = resolvedPositionConfig()
+        val p0 = points.getOrNull(0) ?: ChartPoint(0f, 1.0)
+        val p1 = points.getOrNull(1) ?: p0
+        val leftBar = kotlin.math.min(p0.barIndex, p1.barIndex)
+        val rightBar = kotlin.math.max(p0.barIndex, p1.barIndex)
+        val entry = p0.price.coerceAtLeast(1e-8)
+        val minDelta = (entry * 0.0005).coerceAtLeast(1e-8)
+        return if (points.size >= 3) {
+            val rawTarget = points[1].price.coerceAtLeast(1e-8)
+            val rawStop = points[2].price.coerceAtLeast(1e-8)
+            if (isLong) {
+                PositionGeometry(
+                    isLong = true,
+                    leftBar = leftBar,
+                    rightBar = rightBar,
+                    entryPrice = entry,
+                    targetPrice = rawTarget.coerceAtLeast(entry + minDelta),
+                    stopPrice = rawStop.coerceIn(1e-8, (entry - minDelta).coerceAtLeast(1e-8))
+                )
+            } else {
+                PositionGeometry(
+                    isLong = false,
+                    leftBar = leftBar,
+                    rightBar = rightBar,
+                    entryPrice = entry,
+                    targetPrice = rawTarget.coerceIn(1e-8, (entry - minDelta).coerceAtLeast(1e-8)),
+                    stopPrice = rawStop.coerceAtLeast(entry + minDelta)
+                )
+            }
+        } else {
+            val reward = kotlin.math.abs(p1.price - entry).coerceAtLeast(entry * 0.002)
+            val rr = posCfg.defaultRiskReward.coerceIn(0.2, 20.0)
+            val risk = (reward / rr).coerceAtLeast(minDelta)
+            val target = if (isLong) entry + reward else (entry - reward).coerceAtLeast(1e-8)
+            val stop = if (isLong) (entry - risk).coerceAtLeast(1e-8) else entry + risk
+            PositionGeometry(
+                isLong = isLong,
+                leftBar = leftBar,
+                rightBar = rightBar,
+                entryPrice = entry,
+                targetPrice = target,
+                stopPrice = stop
+            )
+        }
+    }
+}
 
 enum class AlertCondition(val id: String, val label: String, val glyph: String) {
     CROSSING("cross", "Crossing", "⇅"),

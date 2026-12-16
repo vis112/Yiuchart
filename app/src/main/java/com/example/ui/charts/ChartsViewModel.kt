@@ -75,6 +75,8 @@ data class ChartsUiState(
     val pinnedTimeframes: List<TimeframeSpec> = TimeframeSpec.DEFAULT_PINNED.map { TimeframeSpec.fromId(it) },
     val favoriteTools: List<DrawingTool> = emptyList(),
     val indicators: List<IndicatorConfig> = emptyList(),
+    val indicatorDefaults: Map<IndicatorType, IndicatorConfig> = emptyMap(),
+    val drawingToolDefaults: Map<DrawingTool, ChartDrawing> = emptyMap(),
     val activeTool: DrawingTool = DrawingTool.CROSSHAIR,
     val allAlerts: List<PriceAlert> = emptyList(),
     val alertHistory: List<AlertHistoryEntry> = emptyList(),
@@ -262,6 +264,8 @@ class ChartsViewModel(
             pinnedTimeframes = pinnedSpecs,
             favoriteTools = favTools,
             indicators = prefs.indicators,
+            indicatorDefaults = prefs.indicatorDefaults,
+            drawingToolDefaults = prefs.drawingToolDefaults,
             activeTool = iBun.tool,
             allAlerts = allAlerts,
             alertHistory = history,
@@ -624,11 +628,20 @@ class ChartsViewModel(
 
     fun addIndicator(type: IndicatorType) {
         val list = uiState.value.indicators
-        val cfg = IndicatorConfig(
+        val savedDefault = uiState.value.indicatorDefaults[type]
+        val cfg = savedDefault?.copy(
+            id = "ind_${UUID.randomUUID().toString().take(6)}",
+            visible = true
+        ) ?: IndicatorConfig(
             id = "ind_${UUID.randomUUID().toString().take(6)}",
             type = type
         )
         viewModelScope.launch { settingsStore.setIndicators(list + cfg) }
+    }
+
+    fun saveIndicatorAsDefault(config: IndicatorConfig) {
+        val normalized = normalizeIndicatorConfig(config)
+        viewModelScope.launch { settingsStore.saveIndicatorDefault(normalized) }
     }
 
     fun toggleIndicatorVisibility(id: String) {
@@ -645,12 +658,12 @@ class ChartsViewModel(
         viewModelScope.launch { settingsStore.setIndicators(next) }
     }
 
-    fun updateIndicator(updated: IndicatorConfig) {
+    private fun normalizeIndicatorConfig(updated: IndicatorConfig): IndicatorConfig {
         val normalizedMs = updated.marketStructure.copy(
             internalSwingLength = updated.marketStructure.internalSwingLength.coerceIn(2, 30),
             externalSwingLength = updated.marketStructure.externalSwingLength.coerceIn(6, 60)
         )
-        val clamped = updated.copy(
+        return updated.copy(
             period = if (updated.type == IndicatorType.MARKET_STRUCTURE) normalizedMs.internalSwingLength
             else if (updated.type.defaultPeriod > 0) updated.period.coerceIn(1, 500) else 0,
             period2 = if (updated.type == IndicatorType.MARKET_STRUCTURE) normalizedMs.externalSwingLength
@@ -668,6 +681,10 @@ class ChartsViewModel(
             paneDividerWidthDp = updated.paneDividerWidthDp.coerceIn(0.5f, 4f),
             marketStructure = normalizedMs
         )
+    }
+
+    fun updateIndicator(updated: IndicatorConfig) {
+        val clamped = normalizeIndicatorConfig(updated)
         val next = uiState.value.indicators.map {
             if (it.id == clamped.id) clamped else it
         }
@@ -730,25 +747,58 @@ class ChartsViewModel(
             return
         }
         val key = uiState.value.panes.getOrElse(paneIndex) { uiState.value.activePane }.instrument.key
+        val tpl = uiState.value.drawingToolDefaults[tool]
         val chosenColor = uiState.value.settings.drawingColorHex
-        val color = when (tool) {
+        val defaultColor = when (tool) {
             DrawingTool.FIB_RET, DrawingTool.FIB_EXT -> 0xFFF5A524L
             DrawingTool.LONG_POS, DrawingTool.ARROW_UP -> 0xFF089981L
             DrawingTool.SHORT_POS, DrawingTool.ARROW_DOWN -> 0xFFF23645L
             DrawingTool.HIGHLIGHTER -> 0xFFF5A524L
             else -> chosenColor
         }
+        val finalPoints = if ((tool == DrawingTool.LONG_POS || tool == DrawingTool.SHORT_POS) && points.size == 2) {
+            val isLong = tool == DrawingTool.LONG_POS
+            val entryPrice = points[0].price.coerceAtLeast(1e-8)
+            val minDelta = (entryPrice * 0.001).coerceAtLeast(1e-8)
+            val rawReward = kotlin.math.abs(points[1].price - entryPrice).coerceAtLeast(entryPrice * 0.004)
+            val targetPrice = if (isLong) entryPrice + rawReward else (entryPrice - rawReward).coerceAtLeast(1e-8)
+            val rr = (tpl?.positionConfig?.defaultRiskReward ?: 2.0).coerceIn(0.2, 20.0)
+            val risk = (rawReward / rr).coerceAtLeast(minDelta)
+            val stopPrice = if (isLong) (entryPrice - risk).coerceAtLeast(1e-8) else entryPrice + risk
+            val leftBar = kotlin.math.min(points[0].barIndex, points[1].barIndex)
+            val rawRightBar = kotlin.math.max(points[0].barIndex, points[1].barIndex)
+            val rightBar = if (rawRightBar - leftBar < 2f) leftBar + 10f else rawRightBar
+            listOf(
+                ChartPoint(leftBar, entryPrice, points[0].timeMs),
+                ChartPoint(rightBar, targetPrice, points[1].timeMs),
+                ChartPoint(rightBar, stopPrice, points[1].timeMs)
+            )
+        } else {
+            points
+        }
         val drawing = ChartDrawing(
             id = "drw_${UUID.randomUUID().toString().take(8)}",
             instrumentKey = key,
             tool = tool,
-            points = points,
-            colorHex = color
+            points = finalPoints,
+            colorHex = tpl?.colorHex ?: defaultColor,
+            strokeWidth = tpl?.strokeWidth ?: 2f,
+            lineStyle = tpl?.lineStyle ?: com.example.model.DrawingLineStyle.SOLID,
+            fillAlpha = tpl?.fillAlpha ?: 0.14f,
+            showLabels = tpl?.showLabels ?: true,
+            extendLeft = tpl?.extendLeft ?: false,
+            extendRight = tpl?.extendRight ?: false,
+            fibConfig = tpl?.fibConfig,
+            positionConfig = tpl?.positionConfig
         )
         viewModelScope.launch { alertsDrawingsRepo.saveDrawing(drawing) }
         if (!uiState.value.settings.stayInDrawingMode && !tool.isFreehand) {
             _activeTool.value = DrawingTool.CROSSHAIR
         }
+    }
+
+    fun saveDrawingAsDefault(drawing: ChartDrawing) {
+        viewModelScope.launch { settingsStore.saveDrawingToolDefault(drawing) }
     }
 
     fun updateDrawing(drawing: ChartDrawing) {

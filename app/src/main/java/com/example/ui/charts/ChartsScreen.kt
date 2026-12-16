@@ -728,6 +728,7 @@ fun ChartsScreen(
                                 viewModel.deleteDrawing(id)
                                 editingDrawingId = null
                             },
+                            onSaveDefault = { viewModel.saveDrawingAsDefault(it) },
                             onDismiss = { editingDrawingId = null }
                         )
                     } else if (showDrawingPrefsPopup) {
@@ -1042,6 +1043,7 @@ fun ChartsScreen(
             onAddIndicator = { viewModel.addIndicator(it) },
             onToggleVisibility = { viewModel.toggleIndicatorVisibility(it) },
             onUpdateIndicator = { viewModel.updateIndicator(it) },
+            onSaveIndicatorDefault = { viewModel.saveIndicatorAsDefault(it) },
             onRemoveIndicator = { viewModel.removeIndicator(it) },
             onDismiss = { showIndicators = false }
         )
@@ -1061,6 +1063,7 @@ fun ChartsScreen(
                 viewModel.removeIndicator(ind.id)
                 editingIndicatorId = null
             },
+            onSaveAsDefault = { viewModel.saveIndicatorAsDefault(it) },
             onOpenPaneSettings = if (!ind.type.overlay) {
                 {
                     editingIndicatorId = null
