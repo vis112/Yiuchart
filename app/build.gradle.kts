@@ -2,7 +2,11 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
+}
+
+val hasGoogleServicesJson = file("google-services.json").exists()
+if (hasGoogleServicesJson) {
+    apply(plugin = libs.plugins.google.services.get().pluginId)
 }
 
 android {
@@ -17,6 +21,9 @@ android {
         versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        if (!hasGoogleServicesJson) {
+            resValue("string", "default_web_client_id", "")
+        }
     }
 
     signingConfigs {
@@ -50,6 +57,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = !hasGoogleServicesJson
     }
 }
 

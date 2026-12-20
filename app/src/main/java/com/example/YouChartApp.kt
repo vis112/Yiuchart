@@ -10,6 +10,7 @@ import com.example.data.repository.AlertsAndDrawingsRepository
 import com.example.data.repository.MarketRepository
 import com.example.data.repository.PineScriptRepository
 import com.example.data.repository.WatchlistRepository
+import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,28 +26,36 @@ class YouChartApp : Application() {
         AlertsAndDrawingsRepository(database.alertDao(), database.drawingDao())
     }
     val pineScriptRepository by lazy { PineScriptRepository(this) }
+    private val firebaseAvailable by lazy { FirebaseApp.getApps(this).isNotEmpty() }
     val authManager by lazy { AuthManager() }
-    val userSyncRepository by lazy {
-        UserSyncRepository(
-            context = this,
-            database = database,
-            settingsDataStore = settingsDataStore,
-            pineScriptRepository = pineScriptRepository,
-            onSyncStatus = { status -> authManager.updateSyncStatus(status) }
-        )
+    val userSyncRepository: UserSyncRepository? by lazy {
+        if (!firebaseAvailable) {
+            null
+        } else {
+            UserSyncRepository(
+                context = this,
+                database = database,
+                settingsDataStore = settingsDataStore,
+                pineScriptRepository = pineScriptRepository,
+                onSyncStatus = { status -> authManager.updateSyncStatus(status) }
+            )
+        }
     }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
-        wireSyncHooks()
-        authManager.startObserving(
-            onUserSignedIn = { user -> userSyncRepository.startSyncForUser(user) },
-            onUserSignedOut = {
-                appScope.launch { userSyncRepository.stopSync() }
-            }
-        )
+        val syncRepo = userSyncRepository
+        if (syncRepo != null) {
+            wireSyncHooks(syncRepo)
+            authManager.startObserving(
+                onUserSignedIn = { user -> syncRepo.startSyncForUser(user) },
+                onUserSignedOut = {
+                    appScope.launch { syncRepo.stopSync() }
+                }
+            )
+        }
         appScope.launch {
             watchlistRepository.ensureSeeded()
             pineScriptRepository.ensureLoaded()
@@ -54,23 +63,23 @@ class YouChartApp : Application() {
         }
     }
 
-    private fun wireSyncHooks() {
+    private fun wireSyncHooks(syncRepo: UserSyncRepository) {
         settingsDataStore.onLocalPreferencesChanged = { prefs, ts ->
-            userSyncRepository.onPreferencesChanged(prefs, ts)
+            syncRepo.onPreferencesChanged(prefs, ts)
         }
-        watchlistRepository.onWatchlistUpserted = { userSyncRepository.onWatchlistUpserted(it) }
-        watchlistRepository.onWatchlistDeleted = { userSyncRepository.onWatchlistDeleted(it) }
-        watchlistRepository.onItemsUpserted = { userSyncRepository.onWatchlistItemsUpserted(it) }
-        watchlistRepository.onItemDeleted = { wlId, key -> userSyncRepository.onWatchlistItemDeleted(wlId, key) }
-        watchlistRepository.onItemsCleared = { wlId, items -> userSyncRepository.onWatchlistItemsCleared(wlId, items) }
-        alertsAndDrawingsRepository.onAlertUpserted = { userSyncRepository.onAlertUpserted(it) }
-        alertsAndDrawingsRepository.onAlertDeleted = { userSyncRepository.onAlertDeleted(it) }
-        alertsAndDrawingsRepository.onAlertHistoryAdded = { userSyncRepository.onAlertHistoryAdded(it) }
-        alertsAndDrawingsRepository.onAlertHistoryCleared = { userSyncRepository.onAlertHistoryCleared(it) }
-        alertsAndDrawingsRepository.onDrawingUpserted = { userSyncRepository.onDrawingUpserted(it) }
-        alertsAndDrawingsRepository.onDrawingDeleted = { userSyncRepository.onDrawingDeleted(it) }
-        alertsAndDrawingsRepository.onDrawingsCleared = { userSyncRepository.onDrawingsCleared(it) }
-        pineScriptRepository.onScriptUpserted = { userSyncRepository.onPineScriptUpserted(it) }
-        pineScriptRepository.onScriptDeleted = { userSyncRepository.onPineScriptDeleted(it) }
+        watchlistRepository.onWatchlistUpserted = { syncRepo.onWatchlistUpserted(it) }
+        watchlistRepository.onWatchlistDeleted = { syncRepo.onWatchlistDeleted(it) }
+        watchlistRepository.onItemsUpserted = { syncRepo.onWatchlistItemsUpserted(it) }
+        watchlistRepository.onItemDeleted = { wlId, key -> syncRepo.onWatchlistItemDeleted(wlId, key) }
+        watchlistRepository.onItemsCleared = { wlId, items -> syncRepo.onWatchlistItemsCleared(wlId, items) }
+        alertsAndDrawingsRepository.onAlertUpserted = { syncRepo.onAlertUpserted(it) }
+        alertsAndDrawingsRepository.onAlertDeleted = { syncRepo.onAlertDeleted(it) }
+        alertsAndDrawingsRepository.onAlertHistoryAdded = { syncRepo.onAlertHistoryAdded(it) }
+        alertsAndDrawingsRepository.onAlertHistoryCleared = { syncRepo.onAlertHistoryCleared(it) }
+        alertsAndDrawingsRepository.onDrawingUpserted = { syncRepo.onDrawingUpserted(it) }
+        alertsAndDrawingsRepository.onDrawingDeleted = { syncRepo.onDrawingDeleted(it) }
+        alertsAndDrawingsRepository.onDrawingsCleared = { syncRepo.onDrawingsCleared(it) }
+        pineScriptRepository.onScriptUpserted = { syncRepo.onPineScriptUpserted(it) }
+        pineScriptRepository.onScriptDeleted = { syncRepo.onPineScriptDeleted(it) }
     }
 }

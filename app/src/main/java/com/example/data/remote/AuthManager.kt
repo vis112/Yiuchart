@@ -62,22 +62,22 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 class AuthManager(
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 ) {
     private val _state = MutableStateFlow(
         AccountUiState(
-            user = auth.currentUser?.toProfileInfo(),
-            syncStatus = if (auth.currentUser != null) SyncStatus.Syncing else SyncStatus.GuestLocal
+            user = auth?.currentUser?.toProfileInfo(),
+            syncStatus = if (auth?.currentUser != null) SyncStatus.Syncing else SyncStatus.GuestLocal
         )
     )
     val state: StateFlow<AccountUiState> = _state.asStateFlow()
 
     val currentUser: FirebaseUser?
-        get() = auth.currentUser
+        get() = auth?.currentUser
 
     private var onSignedIn: ((FirebaseUser) -> Unit)? = null
     private var onSignedOut: (() -> Unit)? = null
-    private var activeUid: String? = auth.currentUser?.uid
+    private var activeUid: String? = auth?.currentUser?.uid
 
     private val authListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
         val user = firebaseAuth.currentUser
@@ -105,18 +105,19 @@ class AuthManager(
         onUserSignedIn: (FirebaseUser) -> Unit,
         onUserSignedOut: () -> Unit
     ) {
+        val firebaseAuth = auth ?: return
         onSignedIn = onUserSignedIn
         onSignedOut = onUserSignedOut
-        auth.removeAuthStateListener(authListener)
-        auth.addAuthStateListener(authListener)
-        auth.currentUser?.let { existingUser ->
+        firebaseAuth.removeAuthStateListener(authListener)
+        firebaseAuth.addAuthStateListener(authListener)
+        firebaseAuth.currentUser?.let { existingUser ->
             activeUid = existingUser.uid
             onUserSignedIn(existingUser)
         }
     }
 
     fun stopObserving() {
-        auth.removeAuthStateListener(authListener)
+        auth?.removeAuthStateListener(authListener)
     }
 
     fun updateSyncStatus(status: SyncStatus) {
@@ -144,10 +145,14 @@ class AuthManager(
             }
             return
         }
+        val firebaseAuth = auth
         val clientId = try {
             context.getString(R.string.default_web_client_id)
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Missing default_web_client_id", e)
+            ""
+        }
+        if (firebaseAuth == null || clientId.isBlank()) {
             _state.update {
                 it.copy(
                     isAuthBusy = false,
@@ -170,7 +175,7 @@ class AuthManager(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 val firebaseCred = GoogleAuthProvider.getCredential(idToken, null)
-                auth.signInWithCredential(firebaseCred).await()
+                firebaseAuth.signInWithCredential(firebaseCred).await()
                 _state.update { it.copy(isAuthBusy = false, authError = null) }
             } else {
                 _state.update {
@@ -225,13 +230,15 @@ class AuthManager(
      * Only invoked when desired; Firebase Auth already persists sessions natively.
      */
     suspend fun attemptAutoSignIn(context: Context): Boolean {
-        if (auth.currentUser != null) return true
+        val firebaseAuth = auth ?: return false
+        if (firebaseAuth.currentUser != null) return true
         val activity = context.findActivity() ?: return false
         val clientId = try {
             context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
             return false
         }
+        if (clientId.isBlank()) return false
         val credentialManager = CredentialManager.create(context)
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
@@ -245,7 +252,7 @@ class AuthManager(
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val idToken = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
                 true
             } else {
                 false
@@ -278,7 +285,7 @@ class AuthManager(
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                auth.signOut()
+                auth?.signOut()
                 _state.update {
                     AccountUiState(
                         user = null,

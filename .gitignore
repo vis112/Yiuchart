@@ -1,1 +1,5 @@
 *-debug.log
+.gradle/
+build/
+app/build/
+.build-outputs/

@@ -491,11 +491,11 @@ private fun YouChartMainShell(app: YouChartApp) {
                             scope.launch {
                                 app.authManager.signOut(
                                     context = context,
-                                    onBeforeSignOut = { app.userSyncRepository.stopSync() }
+                                    onBeforeSignOut = { app.userSyncRepository?.stopSync() }
                                 )
                             }
                         },
-                        onSyncNow = { app.userSyncRepository.triggerManualSync() },
+                        onSyncNow = { app.userSyncRepository?.triggerManualSync() },
                         onDismissAuthError = { app.authManager.clearError() },
                         savedWatchlistCount = watchlistState.activeList?.items?.size ?: 0,
                         activeAlertsCount = chartsState.allAlerts.count { it.active },
