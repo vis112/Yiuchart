@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.RestartAlt
@@ -86,11 +88,15 @@ private val PANE_BG_SWATCHES = listOf(
 private val PANE_DIVIDER_SWATCHES = listOf(
     0L,
     0xFF454E66L,
+    0xFF94A3B8L,
+    0xFFE2E8F0L,
     0xFF2962FFL,
     0xFF26C6DAL,
     0xFF089981L,
     0xFFF5A524L,
-    0xFFF23645L
+    0xFFF23645L,
+    0xFF8B5CF6L,
+    0xFF1E293BL
 )
 
 private val DIVIDER_WIDTH_OPTIONS = listOf(0.1f, 0.5f, 1.0f, 1.6f, 2.5f, 3.5f)
@@ -380,27 +386,60 @@ fun PaneCustomizationPopup(
                     colors = SliderDefaults.colors(thumbColor = YcAccent, activeTrackColor = YcAccent)
                 )
 
-                Text("PANE SEPARATOR LINE", color = YcMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
                 Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("PANE SEPARATOR LINE", color = YcMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    val previewColor = if (selectedConfig.paneDividerColorHex == 0L) YcMuted else Color(selectedConfig.paneDividerColorHex)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(selectedConfig.paneDividerWidthDp.coerceIn(0.5f, 4f).dp)
+                            .background(previewColor)
+                    )
+                    Text(
+                        text = "${selectedConfig.paneDividerWidthDp}dp",
+                        color = YcAccent,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                 ) {
                     PANE_DIVIDER_SWATCHES.forEach { hex ->
                         val selected = hex == selectedConfig.paneDividerColorHex
-                        val col = if (hex == 0L) Color(0xFF454E66) else Color(hex)
+                        val col = if (hex == 0L) YcMuted else Color(hex)
+                        val isLight = hex == 0xFFE2E8F0L || hex == 0xFF94A3B8L || hex == 0xFFF5A524L
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .border(if (selected) 2.dp else 1.dp, if (selected) YcAccent else YcLine, CircleShape)
                                 .clickable { onUpdateIndicator(selectedConfig.copy(paneDividerColorHex = hex)) }
+                                .testTag("pane_divider_color_${hex.toString(16)}")
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(19.dp).clip(CircleShape).background(col)
+                                modifier = Modifier.size(21.dp).clip(CircleShape).background(col)
                             ) {
-                                if (hex == 0L) Text("A", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                if (hex == 0L) {
+                                    Text("A", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                } else if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected divider color",
+                                        tint = if (isLight) Color(0xFF0F172A) else Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
                     }

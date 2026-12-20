@@ -223,7 +223,7 @@ data class TimeframeSpec(
                 val unit = CustomTimeframeUnit.fromSuffix(sfx)
                 return createCustom(num, unit)
             }
-            return BUILTIN_PRESETS.first { it.id == "1h" }
+            return BUILTIN_PRESETS.first { it.id == "4h" }
         }
     }
 }

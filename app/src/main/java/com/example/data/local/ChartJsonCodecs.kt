@@ -213,7 +213,7 @@ internal object ChartJsonCodecs {
             paneBgColorHex = o.optLong("paneBgColorHex", 0L),
             paneBgAlpha = o.optDouble("paneBgAlpha", 0.34).toFloat().coerceIn(0f, 0.9f),
             paneDividerColorHex = o.optLong("paneDividerColorHex", 0L),
-            paneDividerWidthDp = o.optDouble("paneDividerWidthDp", 1.6).toFloat().coerceIn(0.1f, 4f),
+            paneDividerWidthDp = o.optDouble("paneDividerWidthDp", 0.1).toFloat().coerceIn(0.1f, 4f),
             paneShowGrid = o.optBoolean("paneShowGrid", true),
             paneShowLevels = o.optBoolean("paneShowLevels", true),
             paneAutoScale = o.optBoolean("paneAutoScale", true),

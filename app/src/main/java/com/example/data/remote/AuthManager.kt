@@ -19,6 +19,8 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -204,6 +206,22 @@ class AuthManager(
                 it.copy(
                     isAuthBusy = false,
                     authError = "No internet connection. You can keep using YouChart offline as a guest."
+                )
+            }
+        } catch (e: FirebaseAuthInvalidCredentialsException) {
+            Log.e(AUTH_TAG, "Invalid credentials during Google Sign-In: ${e.errorCode}", e)
+            _state.update {
+                it.copy(
+                    isAuthBusy = false,
+                    authError = "Invalid Google credentials. Please try signing in again."
+                )
+            }
+        } catch (e: FirebaseAuthException) {
+            Log.e(AUTH_TAG, "Firebase Auth error during Google Sign-In: ${e.errorCode}", e)
+            _state.update {
+                it.copy(
+                    isAuthBusy = false,
+                    authError = "Authentication error (${e.errorCode}). Check Firebase Auth and signing configuration."
                 )
             }
         } catch (e: GetCredentialException) {

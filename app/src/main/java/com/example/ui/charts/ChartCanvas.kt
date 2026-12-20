@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.SavedChartViewport
 import com.example.data.network.ExchangeCatalogData
 import com.example.model.Candle
 import com.example.model.ChartDrawing
@@ -179,6 +181,8 @@ fun ChartCanvas(
     onPaneCustomizeClick: ((IndicatorConfig) -> Unit)? = null,
     onIndicatorUpdate: ((IndicatorConfig) -> Unit)? = null,
     chartKey: String = "",
+    initialViewport: SavedChartViewport? = null,
+    onViewportChanged: ((SavedChartViewport) -> Unit)? = null,
     loadingMoreHistory: Boolean = false,
     hasMoreHistory: Boolean = true,
     onLoadMoreHistory: (() -> Unit)? = null,
@@ -204,8 +208,10 @@ fun ChartCanvas(
         }
     }
 
+    val defaultRightOffsetBars = if (compactMode) 3f else 5f
+    val targetInitialBars = if (compactMode) 40f else 60f
     val defaultBarSpacing = remember(compactMode, density.density) {
-        with(density) { (if (compactMode) 7.5.dp else 10.5.dp).toPx() }
+        with(density) { (if (compactMode) 4.8.dp else 5.8.dp).toPx() }
     }
     val minBarSpacing = remember(density.density) {
         with(density) { 1.4.dp.toPx() }
@@ -213,10 +219,26 @@ fun ChartCanvas(
     val maxBarSpacing = remember(density.density) {
         with(density) { 40.dp.toPx() }
     }
-    var barSpacing by remember { mutableFloatStateOf(defaultBarSpacing) }
-    var rightOffsetBars by remember { mutableFloatStateOf(1f) }
-    var manualPriceLo by remember { mutableStateOf<Double?>(null) }
-    var manualPriceHi by remember { mutableStateOf<Double?>(null) }
+    fun balancedSpacingForWidth(widthPx: Float): Float {
+        return if (widthPx > 80f) {
+            (widthPx / targetInitialBars).coerceIn(minBarSpacing, maxBarSpacing)
+        } else {
+            defaultBarSpacing
+        }
+    }
+    var barSpacing by remember {
+        mutableFloatStateOf(
+            initialViewport?.let {
+                with(density) { it.barSpacingDp.dp.toPx() }.coerceIn(minBarSpacing, maxBarSpacing)
+            } ?: defaultBarSpacing
+        )
+    }
+    var rightOffsetBars by remember { mutableFloatStateOf(initialViewport?.rightOffsetBars ?: defaultRightOffsetBars) }
+    var manualPriceLo by remember { mutableStateOf<Double?>(initialViewport?.manualPriceLo) }
+    var manualPriceHi by remember { mutableStateOf<Double?>(initialViewport?.manualPriceHi) }
+    var hasInitializedZoomForKey by remember { mutableStateOf(initialViewport != null) }
+    var restoredSavedKey by remember { mutableStateOf(if (initialViewport != null) chartKey else "") }
+    var userInteractedViewport by remember { mutableStateOf(false) }
     var xhOn by remember { mutableStateOf(false) }
     var xhPos by remember { mutableStateOf<CrosshairPos?>(null) }
     var drawingCrosshairPos by remember { mutableStateOf<Offset?>(null) }
@@ -266,13 +288,29 @@ fun ChartCanvas(
     val latestOnIndicatorClick by rememberUpdatedState(onIndicatorClick)
     val latestOnPaneCustomizeClick by rememberUpdatedState(onPaneCustomizeClick)
     val latestOnIndicatorUpdate by rememberUpdatedState(onIndicatorUpdate)
+    val latestChartKey by rememberUpdatedState(chartKey)
+    val latestOnViewportChanged by rememberUpdatedState(onViewportChanged)
 
     LaunchedEffect(chartKey) {
         if (chartKey.isNotEmpty() && chartKey != activeResetKey) {
             activeResetKey = chartKey
-            rightOffsetBars = 1f
-            manualPriceLo = null
-            manualPriceHi = null
+            userInteractedViewport = false
+            val saved = initialViewport
+            if (saved != null) {
+                barSpacing = with(density) { saved.barSpacingDp.dp.toPx() }.coerceIn(minBarSpacing, maxBarSpacing)
+                rightOffsetBars = saved.rightOffsetBars
+                manualPriceLo = saved.manualPriceLo
+                manualPriceHi = saved.manualPriceHi
+                hasInitializedZoomForKey = true
+                restoredSavedKey = chartKey
+            } else {
+                barSpacing = balancedSpacingForWidth(plotWidthPx)
+                rightOffsetBars = defaultRightOffsetBars
+                manualPriceLo = null
+                manualPriceHi = null
+                hasInitializedZoomForKey = plotWidthPx > 80f
+                restoredSavedKey = ""
+            }
             xhOn = false
             xhPos = null
             drawingCrosshairPos = null
@@ -283,6 +321,48 @@ fun ChartCanvas(
             prevLastCandleT = 0L
             prevCandleCount = 0
         }
+    }
+
+    // Restore persisted viewport if it finishes loading asynchronously right after launch
+    LaunchedEffect(chartKey, initialViewport) {
+        val saved = initialViewport ?: return@LaunchedEffect
+        if (!userInteractedViewport && restoredSavedKey != chartKey) {
+            barSpacing = with(density) { saved.barSpacingDp.dp.toPx() }.coerceIn(minBarSpacing, maxBarSpacing)
+            rightOffsetBars = saved.rightOffsetBars
+            manualPriceLo = saved.manualPriceLo
+            manualPriceHi = saved.manualPriceHi
+            hasInitializedZoomForKey = true
+            restoredSavedKey = chartKey
+        }
+    }
+
+    // Apply balanced default zoom once on first layout only when no saved viewport exists
+    LaunchedEffect(plotWidthPx, chartKey) {
+        if (plotWidthPx > 80f && !hasInitializedZoomForKey && !userInteractedViewport && initialViewport == null) {
+            barSpacing = balancedSpacingForWidth(plotWidthPx)
+            rightOffsetBars = defaultRightOffsetBars
+            hasInitializedZoomForKey = true
+        }
+    }
+
+    // Persist user-selected zoom & pan position locally (debounced)
+    LaunchedEffect(chartKey) {
+        if (chartKey.isBlank()) return@LaunchedEffect
+        snapshotFlow {
+            SavedChartViewport(
+                barSpacingDp = with(density) { barSpacing.toDp().value },
+                rightOffsetBars = rightOffsetBars,
+                manualPriceLo = manualPriceLo,
+                manualPriceHi = manualPriceHi
+            )
+        }
+            .distinctUntilChanged()
+            .collect { vp ->
+                if (userInteractedViewport && latestChartKey == chartKey) {
+                    delay(300L)
+                    latestOnViewportChanged?.invoke(vp)
+                }
+            }
     }
 
     LaunchedEffect(settings.autoScale) {
@@ -786,6 +866,7 @@ fun ChartCanvas(
                                         val nextHi = max(nextLo + 1e-8, startMid + curHalf)
                                         manualPriceLo = nextLo
                                         manualPriceHi = nextHi
+                                        userInteractedViewport = true
                                     }
                                     prevY = ch.position.y
                                     ch.consume()
@@ -796,6 +877,7 @@ fun ChartCanvas(
                                         lastAxisTapTime = 0L
                                         manualPriceLo = null
                                         manualPriceHi = null
+                                        userInteractedViewport = true
                                     } else {
                                         lastAxisTapTime = now
                                     }
@@ -818,6 +900,7 @@ fun ChartCanvas(
                                     if (axisMoved && abs(dxDp) > 0.1f) {
                                         val scale = exp((dxDp * 0.0065f).coerceIn(-0.07f, 0.07f))
                                         barSpacing = (barSpacing * scale).coerceIn(minBarSpacing, maxBarSpacing)
+                                        userInteractedViewport = true
                                     }
                                     prevX = ch.position.x
                                     ch.consume()
@@ -826,8 +909,9 @@ fun ChartCanvas(
                                     val now = System.currentTimeMillis()
                                     if (now - lastTimeAxisTapTime < 360L) {
                                         lastTimeAxisTapTime = 0L
-                                        barSpacing = defaultBarSpacing
-                                        rightOffsetBars = 3f
+                                        barSpacing = balancedSpacingForWidth(currentPlotW())
+                                        rightOffsetBars = defaultRightOffsetBars
+                                        userInteractedViewport = true
                                     } else {
                                         lastTimeAxisTapTime = now
                                     }
@@ -1309,14 +1393,17 @@ fun ChartCanvas(
                                                 val nextHalf = ((curHi - curLo) * 0.5 * dampedRatio).coerceAtLeast(1e-9)
                                                 manualPriceLo = if (latestSettings.logScale) max(1e-8, mid - nextHalf) else mid - nextHalf
                                                 manualPriceHi = max((manualPriceLo ?: 0.0) + 1e-8, mid + nextHalf)
+                                                userInteractedViewport = true
                                             } else {
                                                 val rawZoom = (curDist / prevDist).toDouble()
                                                 val dampedZoom = rawZoom.pow(0.65).toFloat().coerceIn(0.94f, 1.06f)
                                                 barSpacing = (barSpacing * dampedZoom).coerceIn(minBarSpacing, maxBarSpacing)
+                                                userInteractedViewport = true
                                             }
                                         }
                                         val rightBarAfter = focalIdx + (plotW - centroid.x) / barSpacing
                                         rightOffsetBars = (rightBarAfter - (data.size - 1)).coerceIn(-data.size + 4f, 60f)
+                                        userInteractedViewport = true
 
                                         val dyC = ((centroid.y - prevCentroid.y) * panSensitivity).coerceIn(-maxFrameDelta, maxFrameDelta)
                                         if ((manualPriceLo != null && manualPriceHi != null) || !latestSettings.autoScale) {
@@ -1327,6 +1414,7 @@ fun ChartCanvas(
                                             val nextHi = max(nextLo + 1e-8, curHi + shift)
                                             manualPriceLo = nextLo
                                             manualPriceHi = nextHi
+                                            userInteractedViewport = true
                                         }
                                         prevCentroid = centroid
                                         prevSpanX = spanX
@@ -1364,6 +1452,7 @@ fun ChartCanvas(
                                                 val dy = rawDy * panSensitivity
                                                 // Finger right (dx > 0) -> candles move right -> rightOffsetBars decreases
                                                 rightOffsetBars = (rightOffsetBars - dx / barSpacing).coerceIn(-data.size + 4f, 60f)
+                                                userInteractedViewport = true
                                                 if (downOscIdx != null) {
                                                     val osc = activeOscList[downOscIdx]
                                                     val paneH = oscHeightsList[downOscIdx].coerceAtLeast(40f)
@@ -2053,6 +2142,23 @@ fun ChartCanvas(
                 fontSize = axisBaseFontSp.sp,
                 color = palette.muted
             )
+            val posAxisTagH = if (compactMode) 13.5.dp.toPx() else 15.dp.toPx()
+            val posAxisGap = 1.5.dp.toPx()
+            val posAxisItems = if (settings.drawingsHidden) {
+                emptyList()
+            } else {
+                resolvePositionAxisTags(
+                    drawings = effectiveDrawings,
+                    decimals = decimals,
+                    mainH = mainH,
+                    tagH = posAxisTagH,
+                    gapPx = posAxisGap,
+                    liveTopBound = liveTopBound,
+                    liveBottomBound = liveBottomBound,
+                    defaultEntryColor = if (palette.isDark) Color(0xFF4F596E) else Color(0xFF475569),
+                    yOf = ::yOf
+                )
+            }
             val minTickGapPx = if (compactMode) 12.dp.toPx() else 13.dp.toPx()
             val edgeMarginPx = 2.dp.toPx()
             var lastDrawnTickY = Float.NEGATIVE_INFINITY
@@ -2089,6 +2195,7 @@ fun ChartCanvas(
                     )
                     val halfH = m.size.height * 0.45f
                     if (gy + halfH > liveTopBound && gy - halfH < liveBottomBound) continue
+                    if (posAxisItems.any { item -> gy + halfH > item.drawTop && gy - halfH < item.drawTop + posAxisTagH }) continue
                     drawText(m, topLeft = Offset(plotW + 3.dp.toPx(), gy - m.size.height / 2f))
                     lastDrawnTickY = gy
                 }
@@ -2149,6 +2256,35 @@ fun ChartCanvas(
                         bg = liveCol,
                         fg = Color(0xFFFFFFFF)
                     )
+                }
+            }
+
+            // 7b. Position Tool (SL / TP / Entry) Right-Side Price Scale Labels (never hides or replaces live price)
+            if (posAxisItems.isNotEmpty()) {
+                clipRect(left = plotW, top = 0f, right = size.width, bottom = mainH) {
+                    for (item in posAxisItems) {
+                        val centerY = item.drawTop + posAxisTagH * 0.5f
+                        if (abs(centerY - item.rawY) > 3f && item.rawY in 0f..mainH) {
+                            drawLine(
+                                color = item.bg.copy(alpha = 0.85f),
+                                start = Offset(plotW, item.rawY),
+                                end = Offset(plotW + 2.dp.toPx(), centerY),
+                                strokeWidth = 1.6f
+                            )
+                        }
+                        drawCompactAxisTag(
+                            textMeasurer = textMeasurer,
+                            rolePrefix = item.rolePrefix,
+                            priceText = item.priceLabel,
+                            top = item.drawTop,
+                            height = posAxisTagH,
+                            plotW = plotW,
+                            axisW = axisW,
+                            bg = item.bg,
+                            fg = item.fg,
+                            compactMode = compactMode
+                        )
+                    }
                 }
             }
 
@@ -2591,7 +2727,6 @@ fun ChartCanvas(
 
             // 10. Bottom Time Axis
             val timeTop = totalH - timeH
-            drawLine(paneDividerCol, Offset(0f, timeTop), Offset(size.width, timeTop), strokeWidth = max(1.8f, 1.dp.toPx()))
             clipRect(left = 0f, top = timeTop, right = plotW, bottom = totalH) {
                 val stepBars = max(1, (visibleBars / (if (compactMode) 3f else 4f)).roundToInt())
                 var tb = ((loIdx / stepBars) * stepBars)
@@ -2988,9 +3123,10 @@ fun ChartCanvas(
                 compactMode = compactMode,
                 palette = palette,
                 onClick = {
-                    rightOffsetBars = 1f
+                    rightOffsetBars = defaultRightOffsetBars
                     manualPriceLo = null
                     manualPriceHi = null
+                    userInteractedViewport = true
                     if (xhOn) {
                         xhOn = false
                         xhPos = null
@@ -3553,10 +3689,173 @@ private fun computeVisiblePriceRange(
         lo = data.last().l
         hi = data.last().h
     }
-    val pad = max((hi - lo) * 0.12, hi * 0.002)
+    val span = hi - lo
+    val pad = if (span > 1e-12) span * 0.08 else max(abs(hi) * 0.001, 1e-6)
     val outLo = if (logScale) max(1e-6, lo - pad) else lo - pad
     val outHi = max(outLo + 1e-8, hi + pad)
     return outLo to outHi
+}
+
+private data class PositionAxisItem(
+    val rawY: Float,
+    val desiredTop: Float,
+    var drawTop: Float,
+    val rolePrefix: String,
+    val priceLabel: String,
+    val bg: Color,
+    val fg: Color
+)
+
+private fun contrastingTextColor(bg: Color): Color {
+    return if (bg.luminance() > 0.52f) Color(0xFF0F172A) else Color.White
+}
+
+private fun resolvePositionAxisTags(
+    drawings: List<ChartDrawing>,
+    decimals: Int,
+    mainH: Float,
+    tagH: Float,
+    gapPx: Float,
+    liveTopBound: Float,
+    liveBottomBound: Float,
+    defaultEntryColor: Color,
+    yOf: (Double) -> Float
+): List<PositionAxisItem> {
+    val maxTop = (mainH - tagH - 2f).coerceAtLeast(2f)
+    val items = mutableListOf<PositionAxisItem>()
+    for (d in drawings) {
+        if ((d.tool != DrawingTool.LONG_POS && d.tool != DrawingTool.SHORT_POS) || d.points.size < 2) continue
+        val g = d.resolvedPositionGeometry()
+        val pCfg = d.resolvedPositionConfig()
+        val profitCol = Color(pCfg.profitColorHex)
+        val stopCol = Color(pCfg.stopColorHex)
+        val entryCol = if (pCfg.entryColorHex != 0L) Color(pCfg.entryColorHex) else defaultEntryColor
+
+        fun addTag(price: Double, role: String, bg: Color) {
+            val rawY = yOf(price)
+            val offUp = rawY < 2f
+            val offDown = rawY > mainH - 2f
+            val prefix = when {
+                offUp -> "▲$role"
+                offDown -> "▼$role"
+                else -> role
+            }
+            val desiredTop = (rawY - tagH * 0.5f).coerceIn(2f, maxTop)
+            items.add(
+                PositionAxisItem(
+                    rawY = rawY,
+                    desiredTop = desiredTop,
+                    drawTop = desiredTop,
+                    rolePrefix = prefix,
+                    priceLabel = ExchangeCatalogData.formatPrice(price, decimals),
+                    bg = bg,
+                    fg = contrastingTextColor(bg)
+                )
+            )
+        }
+
+        addTag(g.targetPrice, "TP", profitCol)
+        addTag(g.entryPrice, "E", entryCol)
+        addTag(g.stopPrice, "SL", stopCol)
+    }
+    if (items.isEmpty()) return emptyList()
+
+    items.sortBy { it.desiredTop }
+    val step = tagH + gapPx
+    val obsTop = liveTopBound - gapPx
+    val obsBot = liveBottomBound + gapPx
+
+    // First push labels off the fixed live price label (choosing the nearer side when possible)
+    for (item in items) {
+        val bottom = item.drawTop + tagH
+        if (bottom > obsTop && item.drawTop < obsBot) {
+            val aboveTop = obsTop - tagH
+            val belowTop = obsBot
+            val aboveValid = aboveTop >= 2f
+            val belowValid = belowTop <= maxTop
+            item.drawTop = when {
+                aboveValid && belowValid -> {
+                    val distAbove = abs(item.desiredTop - aboveTop)
+                    val distBelow = abs(item.desiredTop - belowTop)
+                    if (distAbove <= distBelow) aboveTop else belowTop
+                }
+                aboveValid -> aboveTop
+                belowValid -> belowTop
+                else -> aboveTop.coerceIn(2f, maxTop)
+            }
+        }
+    }
+
+    // Re-sort after live-price avoidance and resolve pairwise collisions downward then upward
+    items.sortBy { it.drawTop }
+    for (i in 1 until items.size) {
+        val prev = items[i - 1]
+        val cur = items[i]
+        val minAllowed = prev.drawTop + step
+        if (cur.drawTop < minAllowed) {
+            var nextTop = minAllowed
+            if (nextTop + tagH > obsTop && nextTop < obsBot) {
+                nextTop = obsBot
+            }
+            cur.drawTop = nextTop.coerceAtMost(maxTop)
+        }
+    }
+    for (i in items.size - 2 downTo 0) {
+        val cur = items[i]
+        val next = items[i + 1]
+        val maxAllowed = next.drawTop - step
+        if (cur.drawTop > maxAllowed) {
+            var nextTop = maxAllowed
+            if (nextTop + tagH > obsTop && nextTop < obsBot) {
+                nextTop = obsTop - tagH
+            }
+            cur.drawTop = nextTop.coerceAtLeast(2f)
+        }
+    }
+    // Final safety pass skipping obstacle strictly if space allows
+    for (item in items) {
+        item.drawTop = item.drawTop.coerceIn(2f, maxTop)
+    }
+    return items
+}
+
+private fun DrawScope.drawCompactAxisTag(
+    textMeasurer: TextMeasurer,
+    rolePrefix: String,
+    priceText: String,
+    top: Float,
+    height: Float,
+    plotW: Float,
+    axisW: Float,
+    bg: Color,
+    fg: Color,
+    compactMode: Boolean
+) {
+    val maxTextW = (axisW - 5.dp.toPx()).coerceAtLeast(24f)
+    val label = "$rolePrefix $priceText"
+    val baseSp = if (compactMode) 7.4f else 8.0f
+    val m = textMeasurer.measureSingleLineAxisText(
+        text = label,
+        color = fg,
+        baseFontSizeSp = baseSp,
+        maxWidthPx = maxTextW,
+        fontWeight = FontWeight.Bold
+    )
+    val boxLeft = plotW + 1.5.dp.toPx()
+    val boxW = axisW - 3.dp.toPx()
+    drawRoundRect(
+        color = bg,
+        topLeft = Offset(boxLeft, top),
+        size = Size(boxW, height),
+        cornerRadius = CornerRadius(3.dp.toPx())
+    )
+    drawText(
+        m,
+        topLeft = Offset(
+            plotW + 3.dp.toPx(),
+            top + (height - m.size.height) * 0.5f
+        )
+    )
 }
 
 private fun distPointToSegment(p: Offset, a: Offset, b: Offset): Float {
@@ -4103,6 +4402,71 @@ private fun DrawScope.drawChartDrawings(
         drawRoundRect(bgCol, Offset(bx, by), Size(m.size.width + 8.dp.toPx(), m.size.height + 4.dp.toPx()), CornerRadius(4.dp.toPx()))
         drawRoundRect(borderCol, Offset(bx, by), Size(m.size.width + 8.dp.toPx(), m.size.height + 4.dp.toPx()), CornerRadius(4.dp.toPx()), style = Stroke(1f))
         drawText(m, topLeft = Offset(bx + 4.dp.toPx(), by + 2.dp.toPx()))
+    }
+
+    val placedPositionRects = mutableListOf<Rect>()
+
+    fun drawPositionPill(
+        text: String,
+        preferredX: Float,
+        preferredY: Float,
+        borderCol: Color,
+        bgCol: Color,
+        textCol: Color,
+        fontSp: Float,
+        maxWidthPx: Float
+    ) {
+        val padH = 4.dp.toPx()
+        val padV = 1.8.dp.toPx()
+        val m = textMeasurer.measure(
+            text = text,
+            style = TextStyle(
+                fontFamily = JetBrainsMono,
+                fontSize = fontSp.sp,
+                fontWeight = FontWeight.Bold,
+                color = textCol,
+                lineHeight = (fontSp + 1.8f).sp
+            ),
+            constraints = androidx.compose.ui.unit.Constraints(
+                maxWidth = maxWidthPx.roundToInt().coerceAtLeast(36)
+            )
+        )
+        val pw = m.size.width + padH * 2f
+        val ph = m.size.height + padV * 2f
+        val bx = preferredX.coerceIn(3f, max(3f, plotW - pw - 3f))
+        var by = preferredY.coerceIn(3f, max(3f, mainH - ph - 3f))
+
+        // Avoid overlapping any previously placed position label
+        var attempts = 0
+        while (attempts < 8) {
+            val candidate = Rect(bx, by, bx + pw, by + ph)
+            val hit = placedPositionRects.firstOrNull { it.overlaps(candidate) } ?: break
+            val downCandidate = hit.bottom + 2.dp.toPx()
+            val upCandidate = hit.top - ph - 2.dp.toPx()
+            by = when {
+                downCandidate + ph <= mainH - 3f -> downCandidate
+                upCandidate >= 3f -> upCandidate
+                else -> by
+            }
+            attempts++
+        }
+        val finalRect = Rect(bx, by, bx + pw, by + ph)
+        placedPositionRects.add(finalRect)
+
+        drawRoundRect(
+            color = bgCol,
+            topLeft = Offset(bx, by),
+            size = Size(pw, ph),
+            cornerRadius = CornerRadius(3.dp.toPx())
+        )
+        drawRoundRect(
+            color = borderCol,
+            topLeft = Offset(bx, by),
+            size = Size(pw, ph),
+            cornerRadius = CornerRadius(3.dp.toPx()),
+            style = Stroke(0.9f)
+        )
+        drawText(m, topLeft = Offset(bx + padH, by + padV))
     }
 
     for (d in all) {
@@ -4761,32 +5125,82 @@ private fun DrawScope.drawChartDrawings(
                     val riskAmt = pCfg.accountSize * (pCfg.riskPercent / 100.0)
                     val qty = if (g.risk > 1e-12) riskAmt / g.risk else 0.0
                     val rewardAmt = qty * g.reward
-                    val tagX = max(xLeft, 0f) + 4f
-                    val entryLbl = if (pCfg.compactStats) {
-                        "${if (g.isLong) "LONG" else "SHORT"} · R:R ${"%.2f".format(g.riskReward)}"
+                    val maxPillW = min(plotW * 0.46f, 152.dp.toPx()).coerceAtLeast(72.dp.toPx())
+                    val isCompactView = !isSelected || pCfg.compactStats
+                    val fontSp = if (isCompactView) 7.4f else 8.1f
+                    // Prefer anchoring right of the position box to avoid covering candles
+                    val anchorRight = xRight + 3.dp.toPx()
+                    val tagX = if (anchorRight + maxPillW * 0.65f <= plotW - 3f) {
+                        anchorRight
+                    } else if (xLeft - maxPillW * 0.72f >= 3f && boxW < maxPillW * 0.6f) {
+                        xLeft - maxPillW * 0.72f
                     } else {
-                        "${if (g.isLong) "LONG" else "SHORT"} · R:R ${"%.2f".format(g.riskReward)} · Qty ${formatPositionQty(qty)}"
+                        max(xLeft + 3f, 3f)
                     }
-                    drawSmallTag(entryLbl, tagX, yEntry - 11f, if (g.isLong) profitCol else stopCol)
+
+                    val sideLbl = if (isCompactView) (if (g.isLong) "L" else "S") else (if (g.isLong) "LONG" else "SHORT")
+                    val entryLbl = if (isSelected && !pCfg.compactStats) {
+                        "$sideLbl · R:R ${"%.2f".format(g.riskReward)}\nQty ${formatPositionQty(qty)} · Risk $${"%.0f".format(riskAmt)}"
+                    } else if (isSelected) {
+                        "$sideLbl R:R ${"%.2f".format(g.riskReward)} · Q ${formatPositionQty(qty)}"
+                    } else {
+                        "$sideLbl R:R ${"%.2f".format(g.riskReward)}"
+                    }
+                    val entryBorder = if (pCfg.entryColorHex != 0L) entryCol else (if (g.isLong) profitCol else stopCol)
+                    val entryBg = palette.surface.copy(alpha = 0.94f)
+                    drawPositionPill(
+                        text = entryLbl,
+                        preferredX = tagX,
+                        preferredY = yEntry - 9.dp.toPx(),
+                        borderCol = entryBorder,
+                        bgCol = entryBg,
+                        textCol = palette.ink,
+                        fontSp = fontSp,
+                        maxWidthPx = maxPillW
+                    )
                     if (pCfg.showTargetStopTags) {
                         val tpPips = com.example.model.PositionGeometry.formatPips(g.rewardPips(decimals))
                         val tpPts = com.example.model.PositionGeometry.formatPoints(g.rewardPoints(decimals))
                         val slPips = com.example.model.PositionGeometry.formatPips(g.riskPips(decimals))
                         val slPts = com.example.model.PositionGeometry.formatPoints(g.riskPoints(decimals))
-                        val tpLbl = if (pCfg.compactStats) {
-                            "TP ${ExchangeCatalogData.formatPrice(g.targetPrice, decimals)} (${"%+.2f".format(g.targetPct)}%) · +$tpPips pips · +$tpPts pts"
+                        val tpPrice = ExchangeCatalogData.formatPrice(g.targetPrice, decimals)
+                        val slPrice = ExchangeCatalogData.formatPrice(g.stopPrice, decimals)
+                        val tpLbl = if (isSelected && !pCfg.compactStats) {
+                            "TP $tpPrice (${"%+.2f".format(g.targetPct)}%)\n+$${"%.0f".format(rewardAmt)} · +${tpPips}p · +${tpPts}pt"
+                        } else if (isSelected) {
+                            "TP $tpPrice (${"%+.2f".format(g.targetPct)}%)\n+${tpPips}p · +${tpPts}pt · +$${"%.0f".format(rewardAmt)}"
                         } else {
-                            "TP ${ExchangeCatalogData.formatPrice(g.targetPrice, decimals)} (${"%+.2f".format(g.targetPct)}% · +$${"%.0f".format(rewardAmt)}) · +$tpPips pips · +$tpPts pts"
+                            "TP $tpPrice ${"%+.2f".format(g.targetPct)}%\n+${tpPips}p · +${tpPts}pt"
                         }
-                        val slLbl = if (pCfg.compactStats) {
-                            "SL ${ExchangeCatalogData.formatPrice(g.stopPrice, decimals)} (${"%+.2f".format(g.stopPct)}%) · -$slPips pips · -$slPts pts"
+                        val slLbl = if (isSelected && !pCfg.compactStats) {
+                            "SL $slPrice (${"%+.2f".format(g.stopPct)}%)\n-$${"%.0f".format(riskAmt)} · -${slPips}p · -${slPts}pt"
+                        } else if (isSelected) {
+                            "SL $slPrice (${"%+.2f".format(g.stopPct)}%)\n-${slPips}p · -${slPts}pt · -$${"%.0f".format(riskAmt)}"
                         } else {
-                            "SL ${ExchangeCatalogData.formatPrice(g.stopPrice, decimals)} (${"%+.2f".format(g.stopPct)}% · -$${"%.0f".format(riskAmt)}) · -$slPips pips · -$slPts pts"
+                            "SL $slPrice ${"%+.2f".format(g.stopPct)}%\n-${slPips}p · -${slPts}pt"
                         }
-                        val tpY = if (g.isLong) yTarget - 20f else yTarget + 4f
-                        val slY = if (g.isLong) yStop + 4f else yStop - 20f
-                        drawSmallTag(tpLbl, tagX, tpY, profitCol, profitCol.copy(alpha = 0.88f), Color.White)
-                        drawSmallTag(slLbl, tagX, slY, stopCol, stopCol.copy(alpha = 0.88f), Color.White)
+                        val tpY = if (g.isLong) yTarget - 22.dp.toPx() else yTarget + 3.dp.toPx()
+                        val slY = if (g.isLong) yStop + 3.dp.toPx() else yStop - 22.dp.toPx()
+                        drawPositionPill(
+                            text = tpLbl,
+                            preferredX = tagX,
+                            preferredY = tpY,
+                            borderCol = profitCol,
+                            bgCol = profitCol.copy(alpha = 0.90f),
+                            textCol = contrastingTextColor(profitCol),
+                            fontSp = fontSp,
+                            maxWidthPx = maxPillW
+                        )
+                        drawPositionPill(
+                            text = slLbl,
+                            preferredX = tagX,
+                            preferredY = slY,
+                            borderCol = stopCol,
+                            bgCol = stopCol.copy(alpha = 0.90f),
+                            textCol = contrastingTextColor(stopCol),
+                            fontSp = fontSp,
+                            maxWidthPx = maxPillW
+                        )
                     }
                 }
             }

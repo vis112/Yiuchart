@@ -122,6 +122,7 @@ fun ChartsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val feeds by viewModel.feeds.collectAsStateWithLifecycle()
     val allInstruments by viewModel.allInstruments.collectAsStateWithLifecycle()
+    val savedViewports by viewModel.savedViewports.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val rootView = LocalView.current
 
@@ -703,7 +704,9 @@ fun ChartsScreen(
                         },
                         onIndicatorUpdate = { viewModel.updateIndicator(it) },
                         onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) },
-                        onReplayPreviewBarChanged = { viewModel.updateReplayPreviewBar(it) }
+                        onReplayPreviewBarChanged = { viewModel.updateReplayPreviewBar(it) },
+                        savedViewports = savedViewports,
+                        onViewportChanged = { key, vp -> viewModel.saveChartViewport(key, vp) }
                     )
 
                     if (!state.loadingCandles && state.visibleCandles.isEmpty() && state.isUnavailable) {
@@ -1397,7 +1400,9 @@ private fun MultiPaneChartGrid(
     onPaneCustomizeClick: (IndicatorConfig) -> Unit,
     onIndicatorUpdate: (IndicatorConfig) -> Unit,
     onLoadMoreHistory: (Int) -> Unit,
-    onReplayPreviewBarChanged: (Int) -> Unit
+    onReplayPreviewBarChanged: (Int) -> Unit,
+    savedViewports: Map<String, com.example.data.local.SavedChartViewport>,
+    onViewportChanged: (String, com.example.data.local.SavedChartViewport) -> Unit
 ) {
     val panes = state.panes
     val preset = state.settings.layoutPreset
@@ -1513,6 +1518,10 @@ private fun MultiPaneChartGrid(
                 },
                 onIndicatorUpdate = { ind -> if (isActive) onIndicatorUpdate(ind) },
                 chartKey = "${pane.instrument.key}:${pane.timeframe.id}",
+                initialViewport = savedViewports["${pane.instrument.key}:${pane.timeframe.id}"],
+                onViewportChanged = { vp ->
+                    onViewportChanged("${pane.instrument.key}:${pane.timeframe.id}", vp)
+                },
                 loadingMoreHistory = pane.loadingMore,
                 hasMoreHistory = pane.hasMoreHistory,
                 onLoadMoreHistory = { onLoadMoreHistory(paneIdx) },

@@ -3,6 +3,7 @@ package com.example.ui.charts
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.SavedChartViewport
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.WorkspacePreferences
 import com.example.data.network.ExchangeCatalogData
@@ -59,7 +60,7 @@ import java.util.UUID
 data class ChartPaneUiState(
     val index: Int = 0,
     val instrument: MarketInstrument = ExchangeCatalogData.defaultInstruments.first(),
-    val timeframe: TimeframeSpec = TimeframeSpec.fromId("1h"),
+    val timeframe: TimeframeSpec = TimeframeSpec.fromId("4h"),
     val candles: List<Candle> = emptyList(),
     val visibleCandles: List<Candle> = emptyList(),
     val overlays: List<ComputedIndicator> = emptyList(),
@@ -186,6 +187,8 @@ class ChartsViewModel(
     private var lastSignature: PaneLoadSignature? = null
     private val paneSignatures = ConcurrentHashMap<Int, String>()
     private val indicatorCache = ConcurrentHashMap<Int, Pair<IndicatorCacheKey, List<ComputedIndicator>>>()
+    private val _savedViewports = MutableStateFlow<Map<String, SavedChartViewport>>(emptyMap())
+    val savedViewports: StateFlow<Map<String, SavedChartViewport>> = _savedViewports
 
     val feeds: StateFlow<Map<String, FeedState>> = marketRepo.feeds
     val allInstruments: StateFlow<Map<String, MarketInstrument>> = marketRepo.instruments
@@ -316,6 +319,12 @@ class ChartsViewModel(
 
     init {
         viewModelScope.launch {
+            val loaded = settingsStore.getChartViewportsOnce()
+            if (loaded.isNotEmpty()) {
+                _savedViewports.update { cur -> loaded + cur }
+            }
+        }
+        viewModelScope.launch {
             settingsStore.preferences
                 .map { prefs ->
                     PaneLoadSignature(
@@ -334,6 +343,14 @@ class ChartsViewModel(
                     loadAllPanes(sig)
                     startLiveCandlePolling(sig)
                 }
+        }
+    }
+
+    fun saveChartViewport(chartKey: String, viewport: SavedChartViewport) {
+        if (chartKey.isBlank()) return
+        _savedViewports.update { it + (chartKey to viewport) }
+        viewModelScope.launch {
+            settingsStore.saveChartViewport(chartKey, viewport)
         }
     }
 
@@ -434,7 +451,7 @@ class ChartsViewModel(
         val gen = ++historyLoadGeneration
         for (i in 0 until sig.paneCount) {
             val k = sig.keys.getOrElse(i) { "binance:spot:BTCUSDT" }
-            val tf = sig.tfs.getOrElse(i) { "1h" }
+            val tf = sig.tfs.getOrElse(i) { "4h" }
             paneSignatures[i] = "$k|$tf"
         }
         _paneCandles.update { cur ->
@@ -453,7 +470,7 @@ class ChartsViewModel(
             (0 until sig.paneCount).map { idx ->
                 async {
                     val key = sig.keys.getOrElse(idx) { "binance:spot:BTCUSDT" }
-                    val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
+                    val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "4h" })
                     val fallbackIdx = idx.coerceAtMost(ExchangeCatalogData.defaultInstruments.lastIndex)
                     val inst = marketRepo.getInstrument(key) ?: ExchangeCatalogData.defaultInstruments[fallbackIdx]
                     val limit = if (sig.paneCount == 1) 1500 else 600
@@ -564,7 +581,7 @@ class ChartsViewModel(
                 if (_replay.value.active) continue
                 for (idx in 0 until sig.paneCount) {
                     val key = sig.keys.getOrElse(idx) { continue }
-                    val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
+                    val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "4h" })
                     val inst = marketRepo.getInstrument(key) ?: continue
                     if (inst.product == ProductType.DOMINANCE || inst.product == ProductType.MARKET_CAP) {
                         // Poll dominance and market-cap indices at a respectful 60s cadence and keep live updates on the same source index
@@ -879,7 +896,7 @@ class ChartsViewModel(
                     paneBgColorHex = 0L,
                     paneBgAlpha = 0.34f,
                     paneDividerColorHex = 0L,
-                    paneDividerWidthDp = 1.6f,
+                    paneDividerWidthDp = 0.1f,
                     paneShowGrid = true,
                     paneShowLevels = true,
                     paneAutoScale = true,

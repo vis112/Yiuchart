@@ -27,6 +27,14 @@ import org.json.JSONObject
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "youchart_prefs")
 
+data class SavedChartViewport(
+    val barSpacingDp: Float,
+    val rightOffsetBars: Float,
+    val manualPriceLo: Double? = null,
+    val manualPriceHi: Double? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
 data class WorkspacePreferences(
     val activeInstrumentKey: String = "binance:spot:BTCUSDT",
     val secondaryInstrumentKey: String = "binance:spot:ETHUSDT",
@@ -36,8 +44,8 @@ data class WorkspacePreferences(
         "binance:spot:SOLUSDT",
         "frankfurter:forex:EURUSD"
     ),
-    val paneTimeframeIds: List<String> = listOf("1h", "1h", "1h", "1h"),
-    val timeframe: TimeframeSpec = TimeframeSpec.fromId("1h"),
+    val paneTimeframeIds: List<String> = listOf("4h", "4h", "4h", "4h"),
+    val timeframe: TimeframeSpec = TimeframeSpec.fromId("4h"),
     val customTimeframes: List<TimeframeSpec> = listOf(
         TimeframeSpec.fromId("45m"),
         TimeframeSpec.fromId("3h"),
@@ -95,6 +103,7 @@ class SettingsDataStore(private val context: Context) {
         val LAST_SYNCED_UID = stringPreferencesKey("last_synced_uid")
         val SYNC_ENTITY_TS_JSON = stringPreferencesKey("sync_entity_ts_json")
         val WATCHLIST_USER_EDITED = booleanPreferencesKey("watchlist_user_edited")
+        val CHART_VIEWPORTS_JSON = stringPreferencesKey("chart_viewports_json")
     }
 
     @Volatile
@@ -147,7 +156,7 @@ class SettingsDataStore(private val context: Context) {
                 gridShowHorizontal = prefs[Keys.GRID_HORIZONTAL] ?: true,
                 gridShowVertical = prefs[Keys.GRID_VERTICAL] ?: true,
                 gridDashed = prefs[Keys.GRID_DASHED] ?: false,
-                gridAlpha = prefs[Keys.GRID_ALPHA] ?: 0.20f,
+                gridAlpha = prefs[Keys.GRID_ALPHA] ?: 0.30f,
                 gridColorHex = prefs[Keys.GRID_COLOR_HEX]?.toLongOrNull() ?: 0L,
                 showVolume = prefs[Keys.SHOW_VOLUME] ?: false,
                 logScale = prefs[Keys.LOG_SCALE] ?: false,
@@ -200,8 +209,8 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setTimeframe(spec: TimeframeSpec, paneIndex: Int = 0, syncAll: Boolean = true) {
         editAndNotify { prefs ->
             val current = prefs[Keys.PANE_TFS_JSON]?.let(::parseStringList)?.toMutableList()
-                ?: MutableList(4) { prefs[Keys.TIMEFRAME] ?: "1h" }
-            while (current.size < 4) current.add("1h")
+                ?: MutableList(4) { prefs[Keys.TIMEFRAME] ?: "4h" }
+            while (current.size < 4) current.add("4h")
             if (syncAll) {
                 for (i in 0 until 4) current[i] = spec.id
                 prefs[Keys.TIMEFRAME] = spec.id
@@ -368,6 +377,83 @@ class SettingsDataStore(private val context: Context) {
         val obj = JSONObject()
         timestamps.forEach { (k, v) -> obj.put(k, v.coerceAtLeast(0L)) }
         context.dataStore.edit { it[Keys.SYNC_ENTITY_TS_JSON] = obj.toString() }
+    }
+
+    // --- Local-only chart zoom & scroll viewport persistence (not synced to Firestore) ---
+
+    val chartViewports: Flow<Map<String, SavedChartViewport>> = context.dataStore.data.map { prefs ->
+        parseChartViewports(prefs[Keys.CHART_VIEWPORTS_JSON])
+    }
+
+    suspend fun getChartViewportsOnce(): Map<String, SavedChartViewport> {
+        return parseChartViewports(context.dataStore.data.first()[Keys.CHART_VIEWPORTS_JSON])
+    }
+
+    suspend fun saveChartViewport(chartKey: String, viewport: SavedChartViewport) {
+        if (chartKey.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = parseChartViewports(prefs[Keys.CHART_VIEWPORTS_JSON]).toMutableMap()
+            current[chartKey] = viewport.copy(updatedAtMs = System.currentTimeMillis())
+            val bounded = if (current.size > 40) {
+                current.entries
+                    .sortedByDescending { it.value.updatedAtMs }
+                    .take(40)
+                    .associate { it.key to it.value }
+            } else {
+                current
+            }
+            prefs[Keys.CHART_VIEWPORTS_JSON] = encodeChartViewports(bounded)
+        }
+    }
+
+    private fun encodeChartViewports(map: Map<String, SavedChartViewport>): String {
+        val root = JSONObject()
+        map.forEach { (k, vp) ->
+            val obj = JSONObject()
+            obj.put("barSpacingDp", vp.barSpacingDp.toDouble())
+            obj.put("rightOffsetBars", vp.rightOffsetBars.toDouble())
+            if (vp.manualPriceLo != null && vp.manualPriceLo.isFinite()) {
+                obj.put("manualPriceLo", vp.manualPriceLo)
+            }
+            if (vp.manualPriceHi != null && vp.manualPriceHi.isFinite()) {
+                obj.put("manualPriceHi", vp.manualPriceHi)
+            }
+            obj.put("updatedAtMs", vp.updatedAtMs)
+            root.put(k, obj)
+        }
+        return root.toString()
+    }
+
+    private fun parseChartViewports(raw: String?): Map<String, SavedChartViewport> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val o = root.optJSONObject(k) ?: continue
+                    val spacing = o.optDouble("barSpacingDp", Double.NaN).toFloat()
+                    val offset = o.optDouble("rightOffsetBars", Double.NaN).toFloat()
+                    if (!spacing.isFinite() || !offset.isFinite() || spacing <= 0.5f) continue
+                    val lo = if (o.has("manualPriceLo")) o.optDouble("manualPriceLo", Double.NaN).takeIf { it.isFinite() } else null
+                    val hi = if (o.has("manualPriceHi")) o.optDouble("manualPriceHi", Double.NaN).takeIf { it.isFinite() } else null
+                    val validManual = lo != null && hi != null && hi > lo
+                    put(
+                        k,
+                        SavedChartViewport(
+                            barSpacingDp = spacing.coerceIn(1.2f, 45f),
+                            rightOffsetBars = offset,
+                            manualPriceLo = if (validManual) lo else null,
+                            manualPriceHi = if (validManual) hi else null,
+                            updatedAtMs = o.optLong("updatedAtMs", 0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 
     suspend fun applyRemotePreferences(remote: WorkspacePreferences, updatedAtMs: Long) {
