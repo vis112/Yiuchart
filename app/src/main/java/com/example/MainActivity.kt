@@ -266,7 +266,12 @@ private fun YouChartMainShell(app: YouChartApp) {
         factory = WatchlistViewModel.Factory(app.watchlistRepository, app.marketRepository)
     )
     val chartsVm: ChartsViewModel = viewModel(
-        factory = ChartsViewModel.Factory(app.marketRepository, app.alertsAndDrawingsRepository, app.settingsDataStore)
+        factory = ChartsViewModel.Factory(
+            app.marketRepository,
+            app.alertsAndDrawingsRepository,
+            app.settingsDataStore,
+            app.pineScriptRepository
+        )
     )
     val signalsVm: SignalsViewModel = viewModel(
         factory = SignalsViewModel.Factory(app.marketRepository, app.watchlistRepository)
@@ -275,6 +280,7 @@ private fun YouChartMainShell(app: YouChartApp) {
     val watchlistState by watchlistVm.uiState.collectAsStateWithLifecycle()
     val chartsState by chartsVm.uiState.collectAsStateWithLifecycle()
     val feeds by app.marketRepository.feeds.collectAsStateWithLifecycle()
+    val accountState by app.authManager.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var openAlertsTrigger by remember { mutableIntStateOf(0) }
@@ -462,6 +468,7 @@ private fun YouChartMainShell(app: YouChartApp) {
                         viewModel = chartsVm,
                         openAlertsTrigger = openAlertsTrigger,
                         isFullscreen = effectiveFullscreen,
+                        isSignedIn = accountState.user != null,
                         onToggleFullscreen = { isChartFullscreen = !isChartFullscreen }
                     )
                 }
@@ -476,6 +483,20 @@ private fun YouChartMainShell(app: YouChartApp) {
                 }
                 composable(Routes.MENU) {
                     MenuScreen(
+                        accountState = accountState,
+                        onSignInWithGoogle = {
+                            scope.launch { app.authManager.signInWithGoogle(context) }
+                        },
+                        onSignOut = {
+                            scope.launch {
+                                app.authManager.signOut(
+                                    context = context,
+                                    onBeforeSignOut = { app.userSyncRepository.stopSync() }
+                                )
+                            }
+                        },
+                        onSyncNow = { app.userSyncRepository.triggerManualSync() },
+                        onDismissAuthError = { app.authManager.clearError() },
                         savedWatchlistCount = watchlistState.activeList?.items?.size ?: 0,
                         activeAlertsCount = chartsState.allAlerts.count { it.active },
                         feeds = feeds,

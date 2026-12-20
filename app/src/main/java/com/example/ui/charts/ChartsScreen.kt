@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -112,6 +113,7 @@ fun ChartsScreen(
     viewModel: ChartsViewModel,
     openAlertsTrigger: Int = 0,
     isFullscreen: Boolean = false,
+    isSignedIn: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -126,6 +128,8 @@ fun ChartsScreen(
     var showTimeframeSheet by remember { mutableStateOf(false) }
     var showLayoutSheet by remember { mutableStateOf(false) }
     var showIndicators by remember { mutableStateOf(false) }
+    var showPineEditor by remember { mutableStateOf(false) }
+    var pineEditorScriptId by remember { mutableStateOf<String?>(null) }
     var toolsDrawerOpen by remember { mutableStateOf(false) }
     var toolsDrawerCategory by remember { mutableStateOf<DrawingCategory?>(null) }
     var editingDrawingId by remember { mutableStateOf<String?>(null) }
@@ -143,6 +147,7 @@ fun ChartsScreen(
     // Innermost BackHandler inside NavHost's Charts destination so edge-swipe never navigates back to Watchlist
     BackHandler(enabled = true) {
         when {
+            showPineEditor -> showPineEditor = false
             editingIndicatorId != null -> editingIndicatorId = null
             customizingPaneIndicatorId != null -> customizingPaneIndicatorId = null
             editingDrawingId != null -> editingDrawingId = null
@@ -698,7 +703,7 @@ fun ChartsScreen(
                         onDismiss = { toolsDrawerOpen = false }
                     )
 
-                    val paneOscillators = state.indicators.filter { !it.type.overlay && it.visible }
+                    val paneOscillators = state.indicators.filter { !it.isOverlay && it.visible }
                     val paneTargetInd = customizingPaneIndicatorId?.let { pid ->
                         paneOscillators.firstOrNull { it.id == pid }
                     }
@@ -811,6 +816,59 @@ fun ChartsScreen(
                             modifier = Modifier.size(32.dp).testTag("replay_line_cancel")
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Cancel replay selection", tint = YcNeg, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
+                // Floating Pine Script Live Preview Pill (non-blocking so chart stays interactive)
+                state.pinePreview?.takeIf { it.lastResult?.isSuccess == true }?.let { prev ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(YcCardElevated.copy(alpha = 0.94f))
+                            .border(1.dp, YcAccent.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                            .testTag("pine_preview_banner")
+                    ) {
+                        Icon(Icons.Default.Code, contentDescription = null, tint = YcAccent, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = "Preview: ${prev.name}",
+                            color = YcInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        TextButton(
+                            onClick = {
+                                pineEditorScriptId = prev.scriptId
+                                showPineEditor = true
+                            },
+                            modifier = Modifier.testTag("pine_preview_edit")
+                        ) {
+                            Text("Edit", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                        TextButton(
+                            onClick = {
+                                viewModel.savePineScript(prev.scriptId, prev.name, prev.code) { saved ->
+                                    viewModel.addCustomScriptIndicator(saved)
+                                    viewModel.clearPinePreview()
+                                }
+                            },
+                            modifier = Modifier.testTag("pine_preview_save")
+                        ) {
+                            Text("Save", color = YcPos, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                        IconButton(
+                            onClick = { viewModel.clearPinePreview() },
+                            modifier = Modifier.size(32.dp).testTag("pine_preview_close")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close script preview", tint = YcMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -960,6 +1018,16 @@ fun ChartsScreen(
                 onClick = { showIndicators = true },
                 testTag = "toolbar_indicators"
             )
+            ToolbarPillButton(
+                label = "Pine",
+                icon = Icons.Default.Code,
+                active = showPineEditor || state.pinePreview != null,
+                onClick = {
+                    pineEditorScriptId = state.pinePreview?.scriptId
+                    showPineEditor = true
+                },
+                testTag = "toolbar_pine_editor"
+            )
             val isCursorMode = state.activeTool == DrawingTool.CROSSHAIR || state.activeTool == DrawingTool.DOT_CURSOR
             ToolbarPillButton(
                 label = if (isCursorMode) "Tools" else state.activeTool.label,
@@ -1040,7 +1108,17 @@ fun ChartsScreen(
     if (showIndicators) {
         IndicatorsSheet(
             activeIndicators = state.indicators,
+            savedScripts = state.savedScripts,
             onAddIndicator = { viewModel.addIndicator(it) },
+            onAddCustomScript = { script ->
+                viewModel.addCustomScriptIndicator(script)
+                showIndicators = false
+            },
+            onOpenPineEditor = { scriptId ->
+                showIndicators = false
+                pineEditorScriptId = scriptId
+                showPineEditor = true
+            },
             onToggleVisibility = { viewModel.toggleIndicatorVisibility(it) },
             onUpdateIndicator = { viewModel.updateIndicator(it) },
             onSaveIndicatorDefault = { viewModel.saveIndicatorAsDefault(it) },
@@ -1064,7 +1142,14 @@ fun ChartsScreen(
                 editingIndicatorId = null
             },
             onSaveAsDefault = { viewModel.saveIndicatorAsDefault(it) },
-            onOpenPaneSettings = if (!ind.type.overlay) {
+            onEditCustomScript = if (ind.type == com.example.model.IndicatorType.CUSTOM_SCRIPT) {
+                {
+                    pineEditorScriptId = ind.customScriptId
+                    editingIndicatorId = null
+                    showPineEditor = true
+                }
+            } else null,
+            onOpenPaneSettings = if (!ind.isOverlay) {
                 {
                     editingIndicatorId = null
                     customizingPaneIndicatorId = ind.id
@@ -1073,6 +1158,36 @@ fun ChartsScreen(
                 }
             } else null,
             onDismiss = { editingIndicatorId = null }
+        )
+    }
+
+    if (showPineEditor) {
+        PineEditorDialog(
+            savedScripts = state.savedScripts,
+            draft = state.pineDraft,
+            initialScriptId = pineEditorScriptId,
+            lastPreviewResult = state.pinePreview?.lastResult,
+            isSignedIn = isSignedIn,
+            onDismiss = { showPineEditor = false },
+            onPreview = { code, name, scriptId, minimizeEditor ->
+                val result = viewModel.previewPineScript(code, name, scriptId)
+                if (minimizeEditor && result.isSuccess) {
+                    showPineEditor = false
+                }
+            },
+            onSave = { scriptId, name, code, onSaved ->
+                viewModel.savePineScript(scriptId, name, code, onSaved)
+            },
+            onAutoSaveDraft = { scriptId, name, code ->
+                viewModel.autoSavePineDraft(scriptId, name, code)
+            },
+            onDuplicate = { viewModel.duplicatePineScript(it) },
+            onRename = { id, newName -> viewModel.renamePineScript(id, newName) },
+            onDelete = { id -> viewModel.deletePineScript(id) },
+            onAddToChart = { record ->
+                viewModel.addCustomScriptIndicator(record)
+                showPineEditor = false
+            }
         )
     }
 
@@ -1102,7 +1217,7 @@ fun ChartsScreen(
             },
             onOpenPanePreferences = {
                 showSettings = false
-                val firstOsc = state.indicators.firstOrNull { !it.type.overlay && it.visible }
+                val firstOsc = state.indicators.firstOrNull { !it.isOverlay && it.visible }
                 if (firstOsc != null) {
                     customizingPaneIndicatorId = firstOsc.id
                     showDrawingPrefsPopup = false

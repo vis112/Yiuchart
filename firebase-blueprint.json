@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile metadata scoped privately to the account owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional Google account display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional Google account email address."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional Google account profile photo URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written once at creation via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp updated via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
+    },
+    "WorkspacePreferences": {
+      "title": "WorkspacePreferences",
+      "description": "User chart layout, theme, text scale, indicator configurations, and tool defaults.",
+      "type": "object",
+      "properties": {
+        "activeInstrumentKey": { "type": "string" },
+        "secondaryInstrumentKey": { "type": "string" },
+        "paneInstrumentKeys": { "type": "array" },
+        "paneTimeframeIds": { "type": "array" },
+        "timeframeId": { "type": "string" },
+        "customTimeframeIds": { "type": "array" },
+        "pinnedTimeframeIds": { "type": "array" },
+        "favoriteTools": { "type": "array" },
+        "chartTypeId": { "type": "string" },
+        "settings": { "type": "object" },
+        "indicators": { "type": "array" },
+        "indicatorDefaults": { "type": "object" },
+        "drawingToolDefaults": { "type": "object" },
+        "clientUpdatedAtMs": {
+          "type": "integer",
+          "description": "Client monotonic epoch milliseconds for conflict-free cross-device merging."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "activeInstrumentKey",
+        "secondaryInstrumentKey",
+        "paneInstrumentKeys",
+        "paneTimeframeIds",
+        "timeframeId",
+        "customTimeframeIds",
+        "pinnedTimeframeIds",
+        "favoriteTools",
+        "chartTypeId",
+        "settings",
+        "indicators",
+        "indicatorDefaults",
+        "drawingToolDefaults",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Watchlist": {
+      "title": "Watchlist",
+      "description": "A user-created watchlist container.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["name", "createdAtMs", "active", "clientUpdatedAtMs", "createdAt", "updatedAt"]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "An instrument saved in a watchlist with custom ordering preserved via addedAt.",
+      "type": "object",
+      "properties": {
+        "watchlistId": { "type": "string" },
+        "instrumentKey": { "type": "string" },
+        "symbol": { "type": "string" },
+        "nativeSymbol": { "type": "string" },
+        "base": { "type": "string" },
+        "quote": { "type": "string" },
+        "name": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "productId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "refPrice": { "type": "number" },
+        "decimals": { "type": "integer" },
+        "addedAt": { "type": "integer" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "watchlistId",
+        "instrumentKey",
+        "symbol",
+        "nativeSymbol",
+        "base",
+        "name",
+        "sourceId",
+        "productId",
+        "categoryName",
+        "refPrice",
+        "addedAt",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PriceAlert": {
+      "title": "PriceAlert",
+      "description": "User-configured price alert rule.",
+      "type": "object",
+      "properties": {
+        "instrumentKey": { "type": "string" },
+        "symbolLabel": { "type": "string" },
+        "conditionId": { "type": "string" },
+        "price": { "type": "number" },
+        "triggerModeId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "message": { "type": "string" },
+        "decimals": { "type": "integer" },
+        "lastEvaluatedPrice": { "type": "number" },
+        "createdAtMs": { "type": "integer" },
+        "triggeredCount": { "type": "integer" },
+        "lastTriggeredAt": { "type": "integer" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "instrumentKey",
+        "symbolLabel",
+        "conditionId",
+        "price",
+        "triggerModeId",
+        "active",
+        "message",
+        "decimals",
+        "createdAtMs",
+        "triggeredCount",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertHistory": {
+      "title": "AlertHistory",
+      "description": "Triggered alert history entry.",
+      "type": "object",
+      "properties": {
+        "alertId": { "type": "string" },
+        "instrumentKey": { "type": "string" },
+        "symbolLabel": { "type": "string" },
+        "conditionId": { "type": "string" },
+        "targetPrice": { "type": "number" },
+        "hitPrice": { "type": "number" },
+        "message": { "type": "string" },
+        "decimals": { "type": "integer" },
+        "triggeredAt": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "alertId",
+        "instrumentKey",
+        "symbolLabel",
+        "conditionId",
+        "targetPrice",
+        "hitPrice",
+        "message",
+        "decimals",
+        "triggeredAt",
+        "createdAt"
+      ]
+    },
+    "ChartDrawing": {
+      "title": "ChartDrawing",
+      "description": "Chart drawing object with anchor points and style settings.",
+      "type": "object",
+      "properties": {
+        "instrumentKey": { "type": "string" },
+        "toolId": { "type": "string" },
+        "colorHex": { "type": "integer" },
+        "strokeWidth": { "type": "number" },
+        "lineStyleId": { "type": "string" },
+        "fillAlpha": { "type": "number" },
+        "showLabels": { "type": "boolean" },
+        "customText": { "type": "string" },
+        "locked": { "type": "boolean" },
+        "extendLeft": { "type": "boolean" },
+        "extendRight": { "type": "boolean" },
+        "points": { "type": "array" },
+        "fibConfig": { "type": "object" },
+        "positionConfig": { "type": "object" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "instrumentKey",
+        "toolId",
+        "colorHex",
+        "strokeWidth",
+        "lineStyleId",
+        "fillAlpha",
+        "showLabels",
+        "customText",
+        "locked",
+        "extendLeft",
+        "extendRight",
+        "points",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PineScript": {
+      "title": "PineScript",
+      "description": "User-authored Pine Script v5 subset indicator or strategy.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "overlay": { "type": "boolean" },
+        "strategy": { "type": "boolean" },
+        "description": { "type": "string" },
+        "clientUpdatedAtMs": { "type": "integer" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "name",
+        "code",
+        "overlay",
+        "strategy",
+        "description",
+        "clientUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile metadata."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/WorkspacePreferences" },
+      "description": "User chart layout, theme, indicators, and workspace preferences (document ID 'preferences')."
+    },
+    "/users/{userId}/watchlists/{watchlistId}": {
+      "schema": { "$ref": "#/entities/Watchlist" },
+      "description": "User watchlists."
+    },
+    "/users/{userId}/watchlistItems/{itemId}": {
+      "schema": { "$ref": "#/entities/WatchlistItem" },
+      "description": "Instruments in user watchlists with custom ordering."
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PriceAlert" },
+      "description": "User price alerts."
+    },
+    "/users/{userId}/alertHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/AlertHistory" },
+      "description": "User triggered alert history entries."
+    },
+    "/users/{userId}/drawings/{drawingId}": {
+      "schema": { "$ref": "#/entities/ChartDrawing" },
+      "description": "User chart drawings and tool configurations."
+    },
+    "/users/{userId}/pineScripts/{scriptId}": {
+      "schema": { "$ref": "#/entities/PineScript" },
+      "description": "User-saved custom Pine Script indicators and strategies."
+    }
+  }
+}

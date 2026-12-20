@@ -28,6 +28,12 @@ sealed class WatchlistActionResult {
 class WatchlistRepository(
     private val dao: WatchlistDao
 ) {
+    @Volatile var onWatchlistUpserted: ((WatchlistEntity) -> Unit)? = null
+    @Volatile var onWatchlistDeleted: ((String) -> Unit)? = null
+    @Volatile var onItemsUpserted: ((List<WatchlistItemEntity>) -> Unit)? = null
+    @Volatile var onItemDeleted: ((String, String) -> Unit)? = null
+    @Volatile var onItemsCleared: ((String, List<WatchlistItemEntity>) -> Unit)? = null
+
     val watchlists: Flow<List<WatchlistWithItems>> = combine(
         dao.observeWatchlists(),
         dao.observeAllItems()
@@ -58,6 +64,8 @@ class WatchlistRepository(
 
     suspend fun selectWatchlist(id: String) {
         dao.setActiveWatchlist(id)
+        val updated = dao.getWatchlistsOnce()
+        updated.forEach { onWatchlistUpserted?.invoke(it) }
     }
 
     suspend fun createWatchlist(rawName: String): WatchlistActionResult {
@@ -71,6 +79,7 @@ class WatchlistRepository(
         val id = "wl_${UUID.randomUUID().toString().take(8)}"
         dao.upsertWatchlist(WatchlistEntity(id = id, name = name, createdAt = System.currentTimeMillis(), isActive = false))
         dao.setActiveWatchlist(id)
+        dao.getWatchlistsOnce().forEach { onWatchlistUpserted?.invoke(it) }
         return WatchlistActionResult.Ok
     }
 
@@ -83,43 +92,60 @@ class WatchlistRepository(
             return WatchlistActionResult.Error("A watchlist named \"$name\" already exists.")
         }
         dao.renameWatchlist(id, name)
+        dao.getWatchlistsOnce().find { it.id == id }?.let { onWatchlistUpserted?.invoke(it) }
         return WatchlistActionResult.Ok
     }
 
     suspend fun deleteWatchlist(id: String) {
         val all = dao.getWatchlistsOnce()
+        val itemsToDelete = dao.getItemsByWatchlistOnce(id)
         dao.deleteItemsByWatchlist(id)
         dao.deleteWatchlist(id)
+        onItemsCleared?.invoke(id, itemsToDelete)
+        onWatchlistDeleted?.invoke(id)
         val remaining = all.filter { it.id != id }
         if (remaining.isEmpty()) {
             val fallbackId = "wl_${UUID.randomUUID().toString().take(8)}"
-            dao.upsertWatchlist(
-                WatchlistEntity(
-                    id = fallbackId,
-                    name = "My Watchlist",
-                    createdAt = System.currentTimeMillis(),
-                    isActive = true
-                )
+            val fallback = WatchlistEntity(
+                id = fallbackId,
+                name = "My Watchlist",
+                createdAt = System.currentTimeMillis(),
+                isActive = true
             )
+            dao.upsertWatchlist(fallback)
+            onWatchlistUpserted?.invoke(fallback)
         } else if (all.find { it.id == id }?.isActive == true) {
-            dao.setActiveWatchlist(remaining.first().id)
+            val nextActive = remaining.first().id
+            dao.setActiveWatchlist(nextActive)
+            dao.getWatchlistsOnce().find { it.id == nextActive }?.let { onWatchlistUpserted?.invoke(it) }
         }
     }
 
     suspend fun toggleInstrument(watchlistId: String, instrument: MarketInstrument, currentlyMember: Boolean) {
         if (currentlyMember) {
             dao.deleteItem(watchlistId, instrument.key)
+            onItemDeleted?.invoke(watchlistId, instrument.key)
         } else {
-            dao.upsertItem(instrument.toEntity(watchlistId, System.currentTimeMillis()))
+            val entity = instrument.toEntity(watchlistId, System.currentTimeMillis())
+            dao.upsertItem(entity)
+            onItemsUpserted?.invoke(listOf(entity))
         }
     }
 
     suspend fun restoreItem(item: WatchlistItemEntity) {
         dao.upsertItem(item)
+        onItemsUpserted?.invoke(listOf(item))
     }
 
     suspend fun removeItem(watchlistId: String, instrumentKey: String) {
         dao.deleteItem(watchlistId, instrumentKey)
+        onItemDeleted?.invoke(watchlistId, instrumentKey)
+    }
+
+    suspend fun reorderItems(items: List<WatchlistItemEntity>) {
+        if (items.isEmpty()) return
+        dao.upsertItems(items)
+        onItemsUpserted?.invoke(items)
     }
 
     private fun MarketInstrument.toEntity(watchlistId: String, addedAt: Long): WatchlistItemEntity {

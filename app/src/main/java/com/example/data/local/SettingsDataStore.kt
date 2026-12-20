@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppThemeMode
@@ -19,6 +20,7 @@ import com.example.model.IndicatorType
 import com.example.model.LayoutPreset
 import com.example.model.TimeframeSpec
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -89,6 +91,23 @@ class SettingsDataStore(private val context: Context) {
         val INDICATORS_JSON = stringPreferencesKey("indicators_json")
         val INDICATOR_DEFAULTS_JSON = stringPreferencesKey("indicator_defaults_json")
         val DRAWING_TOOL_DEFAULTS_JSON = stringPreferencesKey("drawing_tool_defaults_json")
+        val PREFS_UPDATED_AT_MS = longPreferencesKey("prefs_updated_at_ms")
+        val LAST_SYNCED_UID = stringPreferencesKey("last_synced_uid")
+        val SYNC_ENTITY_TS_JSON = stringPreferencesKey("sync_entity_ts_json")
+        val WATCHLIST_USER_EDITED = booleanPreferencesKey("watchlist_user_edited")
+    }
+
+    @Volatile
+    var onLocalPreferencesChanged: ((WorkspacePreferences, Long) -> Unit)? = null
+
+    private suspend fun editAndNotify(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        val now = System.currentTimeMillis()
+        context.dataStore.edit { prefs ->
+            block(prefs)
+            prefs[Keys.PREFS_UPDATED_AT_MS] = now
+        }
+        val callback = onLocalPreferencesChanged ?: return
+        callback(getCurrentPreferencesOnce(), now)
     }
 
     val preferences: Flow<WorkspacePreferences> = context.dataStore.data.map { prefs ->
@@ -163,7 +182,7 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun setPaneInstrument(index: Int, key: String, syncAll: Boolean) {
-        context.dataStore.edit { prefs ->
+        editAndNotify { prefs ->
             val current = prefs[Keys.PANE_SYMBOLS_JSON]?.let(::parseStringList)?.toMutableList()
                 ?: WorkspacePreferences().paneInstrumentKeys.toMutableList()
             while (current.size < 4) current.add("binance:spot:BTCUSDT")
@@ -179,7 +198,7 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun setTimeframe(spec: TimeframeSpec, paneIndex: Int = 0, syncAll: Boolean = true) {
-        context.dataStore.edit { prefs ->
+        editAndNotify { prefs ->
             val current = prefs[Keys.PANE_TFS_JSON]?.let(::parseStringList)?.toMutableList()
                 ?: MutableList(4) { prefs[Keys.TIMEFRAME] ?: "1h" }
             while (current.size < 4) current.add("1h")
@@ -195,7 +214,7 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun saveCustomTimeframes(list: List<TimeframeSpec>) {
-        context.dataStore.edit {
+        editAndNotify {
             it[Keys.CUSTOM_TFS_JSON] = encodeStringList(list.map { tf -> tf.id }.distinct())
         }
     }
@@ -204,23 +223,23 @@ class SettingsDataStore(private val context: Context) {
         val sorted = ids
             .distinctBy { it.lowercase() }
             .sortedBy { TimeframeSpec.fromId(it).ms }
-        context.dataStore.edit {
+        editAndNotify {
             it[Keys.PINNED_TFS_JSON] = encodeStringList(sorted)
         }
     }
 
     suspend fun saveFavoriteTools(ids: List<String>) {
-        context.dataStore.edit {
+        editAndNotify {
             it[Keys.FAVORITE_TOOLS_JSON] = encodeStringList(ids.distinct())
         }
     }
 
     suspend fun setChartType(type: ChartType) {
-        context.dataStore.edit { it[Keys.CHART_TYPE] = type.id }
+        editAndNotify { it[Keys.CHART_TYPE] = type.id }
     }
 
     suspend fun updateSettings(settings: ChartSettings) {
-        context.dataStore.edit {
+        editAndNotify {
             it[Keys.CROSSHAIR_MODE] = settings.crosshairMode.id
             it[Keys.SHOW_GRID] = settings.showGrid
             it[Keys.GRID_HORIZONTAL] = settings.gridShowHorizontal
@@ -249,11 +268,11 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {
-        context.dataStore.edit { it[Keys.THEME_MODE] = mode.id }
+        editAndNotify { it[Keys.THEME_MODE] = mode.id }
     }
 
     suspend fun setTextScale(scale: Float) {
-        context.dataStore.edit { it[Keys.TEXT_SCALE] = scale.coerceIn(0.8f, 1.35f) }
+        editAndNotify { it[Keys.TEXT_SCALE] = scale.coerceIn(0.8f, 1.35f) }
     }
 
     suspend fun setIndicators(list: List<IndicatorConfig>) {
@@ -261,11 +280,11 @@ class SettingsDataStore(private val context: Context) {
         list.forEach { ind ->
             arr.put(ChartJsonCodecs.encodeIndicatorConfig(ind))
         }
-        context.dataStore.edit { it[Keys.INDICATORS_JSON] = arr.toString() }
+        editAndNotify { it[Keys.INDICATORS_JSON] = arr.toString() }
     }
 
     suspend fun saveIndicatorDefault(config: IndicatorConfig) {
-        context.dataStore.edit { prefs ->
+        editAndNotify { prefs ->
             val current = prefs[Keys.INDICATOR_DEFAULTS_JSON]?.let(::parseIndicatorDefaults)?.toMutableMap()
                 ?: mutableMapOf()
             current[config.type] = config.copy(id = "default_${config.type.id}", visible = true)
@@ -276,7 +295,7 @@ class SettingsDataStore(private val context: Context) {
     }
 
     suspend fun saveDrawingToolDefault(drawing: ChartDrawing) {
-        context.dataStore.edit { prefs ->
+        editAndNotify { prefs ->
             val current = prefs[Keys.DRAWING_TOOL_DEFAULTS_JSON]?.let(::parseDrawingToolDefaults)?.toMutableMap()
                 ?: mutableMapOf()
             current[drawing.tool] = drawing.copy(
@@ -289,6 +308,117 @@ class SettingsDataStore(private val context: Context) {
             val arr = JSONArray()
             current.values.forEach { arr.put(ChartJsonCodecs.encodeDrawingTemplate(it)) }
             prefs[Keys.DRAWING_TOOL_DEFAULTS_JSON] = arr.toString()
+        }
+    }
+
+    // --- Cloud Sync Metadata & Remote Apply Helpers (do NOT trigger echo hook) ---
+
+    suspend fun getCurrentPreferencesOnce(): WorkspacePreferences = preferences.first()
+
+    suspend fun getPrefsUpdatedAtMsOnce(): Long =
+        context.dataStore.data.first()[Keys.PREFS_UPDATED_AT_MS] ?: 0L
+
+    suspend fun setPrefsUpdatedAtMs(timestampMs: Long) {
+        context.dataStore.edit { it[Keys.PREFS_UPDATED_AT_MS] = timestampMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun getLastSyncedUidOnce(): String? =
+        context.dataStore.data.first()[Keys.LAST_SYNCED_UID]
+
+    suspend fun setLastSyncedUid(uid: String) {
+        context.dataStore.edit { it[Keys.LAST_SYNCED_UID] = uid }
+    }
+
+    suspend fun hasWatchlistUserEditsOnce(): Boolean =
+        context.dataStore.data.first()[Keys.WATCHLIST_USER_EDITED] ?: false
+
+    suspend fun markWatchlistUserEdited(edited: Boolean) {
+        context.dataStore.edit { it[Keys.WATCHLIST_USER_EDITED] = edited }
+    }
+
+    suspend fun getEntityTimestampsOnce(): Map<String, Long> {
+        val raw = context.dataStore.data.first()[Keys.SYNC_ENTITY_TS_JSON] ?: return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    put(k, obj.optLong(k, 0L))
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    suspend fun setEntityTimestamp(key: String, timestampMs: Long) {
+        context.dataStore.edit { prefs ->
+            val map = try {
+                prefs[Keys.SYNC_ENTITY_TS_JSON]?.let { JSONObject(it) } ?: JSONObject()
+            } catch (_: Exception) {
+                JSONObject()
+            }
+            map.put(key, timestampMs.coerceAtLeast(0L))
+            prefs[Keys.SYNC_ENTITY_TS_JSON] = map.toString()
+        }
+    }
+
+    suspend fun saveEntityTimestamps(timestamps: Map<String, Long>) {
+        val obj = JSONObject()
+        timestamps.forEach { (k, v) -> obj.put(k, v.coerceAtLeast(0L)) }
+        context.dataStore.edit { it[Keys.SYNC_ENTITY_TS_JSON] = obj.toString() }
+    }
+
+    suspend fun applyRemotePreferences(remote: WorkspacePreferences, updatedAtMs: Long) {
+        val indArr = JSONArray().apply {
+            remote.indicators.forEach { put(ChartJsonCodecs.encodeIndicatorConfig(it)) }
+        }
+        val indDefArr = JSONArray().apply {
+            remote.indicatorDefaults.values.forEach { put(ChartJsonCodecs.encodeIndicatorConfig(it)) }
+        }
+        val drawDefArr = JSONArray().apply {
+            remote.drawingToolDefaults.values.forEach { put(ChartJsonCodecs.encodeDrawingTemplate(it)) }
+        }
+        val s = remote.settings
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_SYMBOL] = remote.activeInstrumentKey
+            prefs[Keys.SECONDARY_SYMBOL] = remote.secondaryInstrumentKey
+            prefs[Keys.PANE_SYMBOLS_JSON] = encodeStringList(remote.paneInstrumentKeys)
+            prefs[Keys.PANE_TFS_JSON] = encodeStringList(remote.paneTimeframeIds)
+            prefs[Keys.TIMEFRAME] = remote.timeframe.id
+            prefs[Keys.CUSTOM_TFS_JSON] = encodeStringList(remote.customTimeframes.map { it.id }.distinct())
+            prefs[Keys.PINNED_TFS_JSON] = encodeStringList(remote.pinnedTimeframes)
+            prefs[Keys.FAVORITE_TOOLS_JSON] = encodeStringList(remote.favoriteTools)
+            prefs[Keys.CHART_TYPE] = remote.chartType.id
+            prefs[Keys.CROSSHAIR_MODE] = s.crosshairMode.id
+            prefs[Keys.SHOW_GRID] = s.showGrid
+            prefs[Keys.GRID_HORIZONTAL] = s.gridShowHorizontal
+            prefs[Keys.GRID_VERTICAL] = s.gridShowVertical
+            prefs[Keys.GRID_DASHED] = s.gridDashed
+            prefs[Keys.GRID_ALPHA] = s.gridAlpha
+            prefs[Keys.GRID_COLOR_HEX] = s.gridColorHex.toString()
+            prefs[Keys.SHOW_VOLUME] = s.showVolume
+            prefs[Keys.LOG_SCALE] = s.logScale
+            prefs[Keys.AUTO_SCALE] = s.autoScale
+            prefs[Keys.LAYOUT_PRESET] = s.layoutPreset.id
+            prefs[Keys.SYNC_SYMBOL] = s.syncSymbol
+            prefs[Keys.SYNC_TIMEFRAME] = s.syncTimeframe
+            prefs[Keys.MAGNET_MODE] = s.magnetMode
+            prefs[Keys.STAY_DRAW_MODE] = s.stayInDrawingMode
+            prefs[Keys.DRAWINGS_LOCKED] = s.drawingsLocked
+            prefs[Keys.DRAWINGS_HIDDEN] = s.drawingsHidden
+            prefs[Keys.SHOW_LEFT_RAIL] = s.showLeftRail
+            prefs[Keys.SHOW_COUNTDOWN] = s.showCountdown
+            prefs[Keys.DRAWING_COLOR_HEX] = s.drawingColorHex.toString()
+            prefs[Keys.BULL_CANDLE_COLOR_HEX] = s.bullCandleColorHex.toString()
+            prefs[Keys.BEAR_CANDLE_COLOR_HEX] = s.bearCandleColorHex.toString()
+            prefs[Keys.THEME_MODE] = s.themeMode.id
+            prefs[Keys.TEXT_SCALE] = s.textScale.coerceIn(0.8f, 1.35f)
+            prefs[Keys.INDICATORS_JSON] = indArr.toString()
+            prefs[Keys.INDICATOR_DEFAULTS_JSON] = indDefArr.toString()
+            prefs[Keys.DRAWING_TOOL_DEFAULTS_JSON] = drawDefArr.toString()
+            prefs[Keys.PREFS_UPDATED_AT_MS] = updatedAtMs.coerceAtLeast(0L)
         }
     }
 

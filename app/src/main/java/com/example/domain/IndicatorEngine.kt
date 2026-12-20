@@ -11,6 +11,7 @@ import com.example.model.IndicatorSource
 import com.example.model.IndicatorType
 import com.example.model.MarketInstrument
 import com.example.model.PivotMethod
+import com.example.model.PineExecutionResult
 import com.example.model.SignalBias
 import com.example.model.TechnicalSignal
 import kotlin.math.abs
@@ -469,12 +470,44 @@ object IndicatorEngine {
         return computeMaNullable(trList, maType, period)
     }
 
+    fun fromPineResult(config: IndicatorConfig, result: PineExecutionResult): ComputedIndicator {
+        if (!result.isSuccess) {
+            return ComputedIndicator(config = config, lines = emptyList(), scriptError = result.error)
+        }
+        val lines = result.plots.map { plot ->
+            IndicatorLine(
+                name = plot.title,
+                data = plot.values,
+                colorHex = plot.colorHex,
+                isHistogram = plot.isHistogram,
+                isDots = plot.isDots,
+                isStepLine = plot.isStepLine,
+                isCross = plot.isCross,
+                lineWidthDp = plot.lineWidthDp,
+                barColorHexes = if (plot.colorPerBar.any { it != null }) plot.colorPerBar else null
+            )
+        }
+        val levels = result.hlines.map { it.price }
+        val levelColors = if (result.hlines.isNotEmpty()) result.hlines.map { it.colorHex } else null
+        return ComputedIndicator(
+            config = config,
+            lines = lines,
+            levels = levels,
+            levelColors = levelColors,
+            shapes = result.shapes,
+            bgColors = result.bgColors,
+            strategySummary = result.strategySummary,
+            scriptError = null
+        )
+    }
+
     fun compute(candles: List<Candle>, config: IndicatorConfig): ComputedIndicator {
         if (candles.isEmpty()) return ComputedIndicator(config, emptyList())
         val src = sourceSeries(candles, config.source)
         val p = config.period.coerceAtLeast(1)
 
         val raw = when (config.type) {
+            IndicatorType.CUSTOM_SCRIPT -> ComputedIndicator(config, emptyList())
             IndicatorType.MARKET_STRUCTURE -> {
                 val msResult = MarketStructureEngine.compute(candles, config.marketStructure)
                 ComputedIndicator(config, emptyList(), marketStructure = msResult)

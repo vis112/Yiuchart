@@ -1,30 +1,43 @@
 package com.example.ui.watchlist
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShowChart
@@ -41,6 +54,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,13 +64,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.network.ExchangeCatalogData
@@ -93,6 +115,8 @@ fun WatchlistScreen(
     val scope = rememberCoroutineScope()
 
     var expandedKey by remember { mutableStateOf<String?>(null) }
+    var revealedKey by remember { mutableStateOf<String?>(null) }
+    var movingKey by remember { mutableStateOf<String?>(null) }
     var showPicker by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -158,7 +182,12 @@ fun WatchlistScreen(
                         FilterChipPill(
                             label = "${wl.name} (${wl.items.size})",
                             selected = selected,
-                            onClick = { viewModel.selectWatchlist(wl.id) }
+                            onClick = {
+                                revealedKey = null
+                                movingKey = null
+                                expandedKey = null
+                                viewModel.selectWatchlist(wl.id)
+                            }
                         )
                     }
                     Box(
@@ -296,18 +325,60 @@ fun WatchlistScreen(
                     }
                 }
             } else {
-                items(state.rows, key = { it.entity.id }) { row ->
+                itemsIndexed(state.rows, key = { _, row -> row.entity.id }) { index, row ->
                     val inst = row.instrument
-                    val expanded = expandedKey == row.entity.instrumentKey
-                    WatchlistInstrumentCard(
+                    val key = row.entity.instrumentKey
+                    val expanded = expandedKey == key && movingKey == null
+                    val isRevealed = revealedKey == key
+                    val isMoving = movingKey == key
+                    SwipeToRevealWatchlistRow(
                         instrument = inst,
-                        expanded = expanded,
-                        onClick = {
-                            expandedKey = if (expanded) null else row.entity.instrumentKey
+                        revealed = isRevealed,
+                        swipeEnabled = movingKey == null,
+                        onRevealChange = { open ->
+                            revealedKey = if (open) key else if (revealedKey == key) null else revealedKey
+                            if (open) expandedKey = null
                         },
-                        onOpenChart = { onOpenChart(inst) },
-                        onRemove = { viewModel.removeRow(row) }
-                    )
+                        onRemove = {
+                            revealedKey = null
+                            if (movingKey == key) movingKey = null
+                            viewModel.removeRow(row)
+                        },
+                        modifier = Modifier.animateItem()
+                    ) {
+                        WatchlistInstrumentCard(
+                            instrument = inst,
+                            expanded = expanded,
+                            moving = isMoving,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < state.rows.lastIndex,
+                            positionLabel = "${index + 1} / ${state.rows.size}",
+                            onClick = {
+                                when {
+                                    isRevealed -> revealedKey = null
+                                    movingKey != null -> movingKey = null
+                                    else -> {
+                                        revealedKey = null
+                                        expandedKey = if (expanded) null else key
+                                    }
+                                }
+                            },
+                            onLongClick = {
+                                revealedKey = null
+                                expandedKey = null
+                                movingKey = key
+                            },
+                            onMoveUp = { viewModel.moveRow(key, -1) },
+                            onMoveDown = { viewModel.moveRow(key, +1) },
+                            onDoneMoving = { movingKey = null },
+                            onOpenChart = { onOpenChart(inst) },
+                            onRemove = {
+                                revealedKey = null
+                                if (movingKey == key) movingKey = null
+                                viewModel.removeRow(row)
+                            }
+                        )
+                    }
                 }
 
                 item {
@@ -489,20 +560,167 @@ fun WatchlistScreen(
 }
 
 @Composable
+private fun SwipeToRevealWatchlistRow(
+    instrument: MarketInstrument,
+    revealed: Boolean,
+    swipeEnabled: Boolean,
+    onRevealChange: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val revealWidthPx = with(density) { 92.dp.toPx() }
+    val offsetX = remember(instrument.key) { Animatable(if (revealed) -revealWidthPx else 0f) }
+
+    LaunchedEffect(revealed, swipeEnabled) {
+        val target = if (revealed && swipeEnabled) -revealWidthPx else 0f
+        if (offsetX.targetValue != target) {
+            offsetX.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(16.dp))
+    ) {
+        if (offsetX.value < -1f) {
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(YcNeg)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .width(92.dp)
+                        .fillMaxHeight()
+                        .clickable(onClick = onRemove)
+                        .semantics { contentDescription = "Remove ${instrument.symbol} from watchlist" }
+                        .testTag("swipe_remove_${instrument.nativeSymbol}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Remove",
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .pointerInput(swipeEnabled, revealWidthPx) {
+                    if (!swipeEnabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            scope.launch { offsetX.stop() }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                val open = offsetX.value < -revealWidthPx * 0.42f
+                                onRevealChange(open)
+                                offsetX.animateTo(
+                                    targetValue = if (open) -revealWidthPx else 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        },
+                        onDragEnd = {
+                            scope.launch {
+                                val open = offsetX.value < -revealWidthPx * 0.42f
+                                onRevealChange(open)
+                                offsetX.animateTo(
+                                    targetValue = if (open) -revealWidthPx else 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val raw = offsetX.value + dragAmount
+                            val clamped = when {
+                                raw > 0f -> 0f
+                                raw < -revealWidthPx -> -revealWidthPx + (raw + revealWidthPx) * 0.15f
+                                else -> raw
+                            }
+                            scope.launch { offsetX.snapTo(clamped) }
+                        }
+                    )
+                }
+        ) {
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun WatchlistInstrumentCard(
     instrument: MarketInstrument,
     expanded: Boolean,
+    moving: Boolean,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    positionLabel: String,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDoneMoving: () -> Unit,
     onOpenChart: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(YcCard)
-            .border(1.dp, if (expanded) YcAccent.copy(alpha = 0.55f) else YcLine, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .background(if (moving) YcCardElevated else YcCard)
+            .border(
+                width = if (moving) 1.5.dp else 1.dp,
+                color = when {
+                    moving -> YcAccent
+                    expanded -> YcAccent.copy(alpha = 0.55f)
+                    else -> YcLine
+                },
+                shape = RoundedCornerShape(16.dp)
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
             .padding(12.dp)
             .testTag("watchlist_row_${instrument.nativeSymbol}")
     ) {
@@ -545,6 +763,100 @@ private fun WatchlistInstrumentCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 ChangePercentPill(instrument.changePercent)
+            }
+        }
+
+        AnimatedVisibility(visible = moving) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(YcLine))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DragIndicator,
+                        contentDescription = null,
+                        tint = YcAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = positionLabel,
+                        color = YcMuted,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = onMoveUp,
+                        enabled = canMoveUp,
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (canMoveUp) YcAccent.copy(alpha = 0.6f) else YcLine
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("move_up_${instrument.nativeSymbol}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = "Move ${instrument.symbol} up",
+                            tint = if (canMoveUp) YcAccent else YcMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "Up",
+                            color = if (canMoveUp) YcInk else YcMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onMoveDown,
+                        enabled = canMoveDown,
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (canMoveDown) YcAccent.copy(alpha = 0.6f) else YcLine
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("move_down_${instrument.nativeSymbol}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Move ${instrument.symbol} down",
+                            tint = if (canMoveDown) YcAccent else YcMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Text(
+                            text = "Down",
+                            color = if (canMoveDown) YcInk else YcMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Button(
+                        onClick = onDoneMoving,
+                        colors = ButtonDefaults.buttonColors(containerColor = YcAccent, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("move_done_${instrument.nativeSymbol}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Done moving",
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
             }
         }
 

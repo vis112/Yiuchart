@@ -30,8 +30,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -113,7 +115,10 @@ import kotlin.math.roundToInt
 @Composable
 fun IndicatorsSheet(
     activeIndicators: List<IndicatorConfig>,
+    savedScripts: List<com.example.model.PineScriptRecord> = emptyList(),
     onAddIndicator: (IndicatorType) -> Unit,
+    onAddCustomScript: ((com.example.model.PineScriptRecord) -> Unit)? = null,
+    onOpenPineEditor: ((scriptId: String?) -> Unit)? = null,
     onToggleVisibility: (String) -> Unit,
     onUpdateIndicator: (IndicatorConfig) -> Unit,
     onSaveIndicatorDefault: ((IndicatorConfig) -> Unit)? = null,
@@ -125,9 +130,12 @@ fun IndicatorsSheet(
     var selectedCategory by remember { mutableStateOf<IndicatorCategory?>(null) }
     var editingIndicator by remember { mutableStateOf<IndicatorConfig?>(null) }
 
+    val builtInTypes = remember {
+        IndicatorType.entries.filter { it != IndicatorType.CUSTOM_SCRIPT }
+    }
     val filteredTypes = remember(query, selectedCategory) {
         val q = query.trim().lowercase()
-        IndicatorType.entries.filter { type ->
+        builtInTypes.filter { type ->
             val catMatch = selectedCategory == null || type.category == selectedCategory
             val textMatch = q.isEmpty() ||
                 type.fullName.lowercase().contains(q) ||
@@ -135,6 +143,11 @@ fun IndicatorsSheet(
                 type.description.lowercase().contains(q)
             catMatch && textMatch
         }
+    }
+    val filteredScripts = remember(query, savedScripts) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) savedScripts
+        else savedScripts.filter { it.name.lowercase().contains(q) || it.description.lowercase().contains(q) }
     }
 
     ModalBottomSheet(
@@ -152,7 +165,19 @@ fun IndicatorsSheet(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Indicators & Strategies", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = YcInk)
-                    Text("${IndicatorType.entries.size} built-in TradingView indicators", color = YcMuted, fontSize = 11.sp)
+                    Text("${builtInTypes.size} built-in + ${savedScripts.size} custom Pine scripts", color = YcMuted, fontSize = 11.sp)
+                }
+                if (onOpenPineEditor != null) {
+                    OutlinedButton(
+                        onClick = { onOpenPineEditor(null) },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.height(36.dp).testTag("indicators_open_pine_editor")
+                    ) {
+                        Icon(Icons.Default.Code, contentDescription = null, tint = YcAccent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Pine Editor", color = YcAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(4.dp))
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Close indicators", tint = YcMuted)
@@ -193,7 +218,7 @@ fun IndicatorsSheet(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
             ) {
-                FilterChipPill("All (${IndicatorType.entries.size})", selectedCategory == null) {
+                FilterChipPill("All (${builtInTypes.size + savedScripts.size})", selectedCategory == null) {
                     selectedCategory = null
                 }
                 IndicatorCategory.entries.forEach { cat ->
@@ -233,9 +258,11 @@ fun IndicatorsSheet(
                                 Text(cfg.displayLabel(), color = YcInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 Text(
                                     text = when {
+                                        cfg.type == IndicatorType.CUSTOM_SCRIPT ->
+                                            if (cfg.isOverlay) "Custom Pine Script · Overlay" else "Custom Pine Script · Sub-pane"
                                         cfg.type == IndicatorType.MARKET_STRUCTURE ->
                                             "Price overlay · Tap for Internal, External & Weekly/Monthly controls"
-                                        cfg.type.overlay -> "Price overlay · Tap for Source, Levels & Crossovers"
+                                        cfg.isOverlay -> "Price overlay · Tap for Source, Levels & Crossovers"
                                         else -> "Oscillator pane · Tap for Source, Levels & Crossovers"
                                     },
                                     color = YcMuted,
@@ -277,6 +304,68 @@ fun IndicatorsSheet(
                             ) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Remove indicator", tint = YcNeg)
                             }
+                        }
+                    }
+                    item { Spacer(Modifier.height(6.dp)) }
+                }
+
+                if (filteredScripts.isNotEmpty() && (selectedCategory == null || selectedCategory == IndicatorCategory.YOUCHART)) {
+                    item {
+                        Text(
+                            text = "MY PINE SCRIPTS (${filteredScripts.size})",
+                            color = YcAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(filteredScripts, key = { "ps_${it.id}" }) { script ->
+                        val active = activeIndicators.any { it.type == IndicatorType.CUSTOM_SCRIPT && it.customScriptId == script.id }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(YcCard)
+                                .border(1.dp, if (active) YcAccent.copy(alpha = 0.5f) else YcLine, RoundedCornerShape(12.dp))
+                                .clickable { onAddCustomScript?.invoke(script) }
+                                .padding(12.dp)
+                                .testTag("add_pine_script_${script.id}")
+                        ) {
+                            Icon(Icons.Default.Code, contentDescription = null, tint = YcAccent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(script.name, color = YcInk, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                    Text(
+                                        text = when {
+                                            script.isStrategy -> "STRATEGY"
+                                            script.overlay -> "OVERLAY"
+                                            else -> "PANE"
+                                        },
+                                        color = YcAccent,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(YcAccent.copy(alpha = 0.14f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (active) "Added to chart · Tap to focus" else "Custom Pine Script v5 subset",
+                                    color = YcMuted,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                            if (onOpenPineEditor != null) {
+                                IconButton(
+                                    onClick = { onOpenPineEditor(script.id) },
+                                    modifier = Modifier.testTag("edit_pine_script_${script.id}")
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit ${script.name}", tint = YcMuted, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Icon(Icons.Default.Add, contentDescription = "Add ${script.name}", tint = YcAccent)
                         }
                     }
                     item { Spacer(Modifier.height(6.dp)) }
@@ -350,6 +439,13 @@ fun IndicatorsSheet(
                 editingIndicator = null
             },
             onSaveAsDefault = onSaveIndicatorDefault,
+            onEditCustomScript = if (current.type == IndicatorType.CUSTOM_SCRIPT && onOpenPineEditor != null) {
+                {
+                    val sid = current.customScriptId
+                    editingIndicator = null
+                    onOpenPineEditor(sid)
+                }
+            } else null,
             onRemove = {
                 onRemoveIndicator(current.id)
                 editingIndicator = null
@@ -367,6 +463,7 @@ fun IndicatorSettingsDialog(
     onRemove: () -> Unit,
     onSaveAsDefault: ((IndicatorConfig) -> Unit)? = null,
     onOpenPaneSettings: (() -> Unit)? = null,
+    onEditCustomScript: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val type = config.type
@@ -507,9 +604,14 @@ fun IndicatorSettingsDialog(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(type.fullName, color = YcInk, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = if (type.overlay) "Price overlay · ${type.category.label}" else "Oscillator pane · ${type.category.label}",
+                        text = if (type == IndicatorType.CUSTOM_SCRIPT) (config.customScriptName ?: type.fullName) else type.fullName,
+                        color = YcInk,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (config.isOverlay) "Price overlay · ${type.category.label}" else "Oscillator pane · ${type.category.label}",
                         color = YcMuted,
                         fontSize = 11.sp
                     )
@@ -555,7 +657,34 @@ fun IndicatorSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.verticalScroll(rememberScrollState())
             ) {
-                if (type == IndicatorType.MARKET_STRUCTURE) {
+                if (type == IndicatorType.CUSTOM_SCRIPT) {
+                    Text(
+                        text = "Custom Pine Script v5 subset indicator. Edit source code, inputs, or plot styles directly in the Pine Editor.",
+                        color = YcMuted,
+                        fontSize = 12.sp
+                    )
+                    if (onEditCustomScript != null) {
+                        Button(
+                            onClick = onEditCustomScript,
+                            colors = ButtonDefaults.buttonColors(containerColor = YcAccent),
+                            modifier = Modifier.fillMaxWidth().testTag("indicator_edit_pine_source")
+                        ) {
+                            Icon(Icons.Default.Code, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit Source in Pine Editor", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    }
+                    if (!config.isOverlay && onOpenPaneSettings != null) {
+                        OutlinedButton(
+                            onClick = onOpenPaneSettings,
+                            modifier = Modifier.fillMaxWidth().testTag("indicator_open_pane_settings")
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = null, tint = YcAccent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pane Height, Scale & Appearance", color = YcAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                } else if (type == IndicatorType.MARKET_STRUCTURE) {
                     MarketStructureSettingsContent(
                         config = msConfig,
                         onChange = { msConfig = it }
@@ -853,7 +982,7 @@ fun IndicatorSettingsDialog(
 
                 HorizontalDivider(color = YcLine)
 
-                if (!type.overlay && onOpenPaneSettings != null) {
+                if (!config.isOverlay && onOpenPaneSettings != null) {
                     OutlinedButton(
                         onClick = onOpenPaneSettings,
                         modifier = Modifier
@@ -1572,7 +1701,7 @@ fun ChartSettingsSheet(
                 ) {
                     Text("Drawing Tool Setup", color = YcAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-                if (activeIndicators.any { !it.type.overlay && it.visible } && onOpenPanePreferences != null) {
+                if (activeIndicators.any { !it.isOverlay && it.visible } && onOpenPanePreferences != null) {
                     OutlinedButton(
                         onClick = onOpenPanePreferences,
                         modifier = Modifier.fillMaxWidth().testTag("settings_open_pane_prefs")

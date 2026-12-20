@@ -93,7 +93,7 @@ private val PANE_DIVIDER_SWATCHES = listOf(
     0xFFF23645L
 )
 
-private val DIVIDER_WIDTH_OPTIONS = listOf(1.0f, 1.6f, 2.5f, 3.5f)
+private val DIVIDER_WIDTH_OPTIONS = listOf(0.1f, 0.5f, 1.0f, 1.6f, 2.5f, 3.5f)
 
 @Composable
 fun PaneCustomizationPopup(
@@ -405,9 +405,9 @@ fun PaneCustomizationPopup(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                     DIVIDER_WIDTH_OPTIONS.forEach { w ->
-                        val active = kotlin.math.abs(selectedConfig.paneDividerWidthDp - w) < 0.25f
+                        val active = kotlin.math.abs(selectedConfig.paneDividerWidthDp - w) < 0.05f
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -417,8 +417,16 @@ fun PaneCustomizationPopup(
                                 .border(1.dp, if (active) YcAccent else YcLine, RoundedCornerShape(7.dp))
                                 .clickable { onUpdateIndicator(selectedConfig.copy(paneDividerWidthDp = w)) }
                                 .padding(vertical = 5.dp)
+                                .testTag("pane_divider_width_$w")
                         ) {
-                            Text("${w}dp", color = if (active) YcAccent else YcInk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${w}dp",
+                                color = if (active) YcAccent else YcInk,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }

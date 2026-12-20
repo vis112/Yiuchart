@@ -81,6 +81,9 @@ internal object ChartJsonCodecs {
         put("entryColorHex", cfg.entryColorHex)
         put("compactStats", cfg.compactStats)
         put("showTargetStopTags", cfg.showTargetStopTags)
+        put("showEntryLine", cfg.showEntryLine)
+        put("entryLineWidth", cfg.entryLineWidth.toDouble())
+        put("alwaysShowDetails", cfg.alwaysShowDetails)
     }
 
     fun parsePositionConfig(o: JSONObject): PositionSettingsConfig {
@@ -93,7 +96,10 @@ internal object ChartJsonCodecs {
             stopColorHex = if (o.has("stopColorHex")) o.optLong("stopColorHex") else d.stopColorHex,
             entryColorHex = if (o.has("entryColorHex")) o.optLong("entryColorHex") else d.entryColorHex,
             compactStats = o.optBoolean("compactStats", d.compactStats),
-            showTargetStopTags = o.optBoolean("showTargetStopTags", d.showTargetStopTags)
+            showTargetStopTags = o.optBoolean("showTargetStopTags", d.showTargetStopTags),
+            showEntryLine = o.optBoolean("showEntryLine", d.showEntryLine),
+            entryLineWidth = o.optDouble("entryLineWidth", d.entryLineWidth.toDouble()).toFloat().coerceIn(0.5f, 8f),
+            alwaysShowDetails = o.optBoolean("alwaysShowDetails", d.alwaysShowDetails)
         )
     }
 
@@ -165,6 +171,17 @@ internal object ChartJsonCodecs {
         if (ind.type == IndicatorType.MARKET_STRUCTURE) {
             put("marketStructure", encodeMarketStructure(ind.marketStructure))
         }
+        if (ind.type == IndicatorType.CUSTOM_SCRIPT) {
+            ind.customScriptId?.let { put("customScriptId", it) }
+            ind.customScriptName?.let { put("customScriptName", it) }
+            put("customScriptOverlay", ind.customScriptOverlay)
+            put("customScriptLineWidth", ind.customScriptLineWidth.toDouble())
+            if (ind.customScriptInputOverrides.isNotEmpty()) {
+                val mapObj = JSONObject()
+                ind.customScriptInputOverrides.forEach { (k, v) -> mapObj.put(k, v) }
+                put("customScriptInputOverrides", mapObj)
+            }
+        }
     }
 
     fun parseIndicatorConfig(o: JSONObject): IndicatorConfig? {
@@ -196,13 +213,26 @@ internal object ChartJsonCodecs {
             paneBgColorHex = o.optLong("paneBgColorHex", 0L),
             paneBgAlpha = o.optDouble("paneBgAlpha", 0.34).toFloat().coerceIn(0f, 0.9f),
             paneDividerColorHex = o.optLong("paneDividerColorHex", 0L),
-            paneDividerWidthDp = o.optDouble("paneDividerWidthDp", 1.6).toFloat().coerceIn(0.5f, 4f),
+            paneDividerWidthDp = o.optDouble("paneDividerWidthDp", 1.6).toFloat().coerceIn(0.1f, 4f),
             paneShowGrid = o.optBoolean("paneShowGrid", true),
             paneShowLevels = o.optBoolean("paneShowLevels", true),
             paneAutoScale = o.optBoolean("paneAutoScale", true),
             paneMinValue = if (o.has("paneMinValue") && !o.isNull("paneMinValue")) o.optDouble("paneMinValue") else null,
             paneMaxValue = if (o.has("paneMaxValue") && !o.isNull("paneMaxValue")) o.optDouble("paneMaxValue") else null,
-            marketStructure = o.optJSONObject("marketStructure")?.let(::parseMarketStructure) ?: MarketStructureConfig()
+            marketStructure = o.optJSONObject("marketStructure")?.let(::parseMarketStructure) ?: MarketStructureConfig(),
+            customScriptId = o.optString("customScriptId").takeIf { it.isNotBlank() },
+            customScriptName = o.optString("customScriptName").takeIf { it.isNotBlank() },
+            customScriptOverlay = o.optBoolean("customScriptOverlay", true),
+            customScriptLineWidth = o.optDouble("customScriptLineWidth", 1.6).toFloat().coerceIn(0.5f, 5f),
+            customScriptInputOverrides = o.optJSONObject("customScriptInputOverrides")?.let { obj ->
+                buildMap {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        put(k, obj.optString(k))
+                    }
+                }
+            } ?: emptyMap()
         )
     }
 

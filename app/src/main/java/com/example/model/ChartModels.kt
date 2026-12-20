@@ -1,5 +1,10 @@
 package com.example.model
 
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToLong
+
 enum class IndicatorCategory(val label: String) {
     YOUCHART("YouChart"),
     TREND("Trend & MAs"),
@@ -141,6 +146,18 @@ enum class IndicatorType(
         primaryColorHex = 0xFF2962FFL,
         secondaryColorHex = 0xFF089981L,
         tertiaryColorHex = 0xFFF23645L
+    ),
+    CUSTOM_SCRIPT(
+        id = "custom_script",
+        fullName = "Custom Pine Script",
+        shortName = "Pine",
+        category = IndicatorCategory.YOUCHART,
+        overlay = true,
+        description = "User-authored Pine Script v5 subset indicator or strategy",
+        defaultPeriod = 0,
+        primaryColorHex = 0xFF00BCD4L,
+        secondaryColorHex = 0xFFFF9800L,
+        tertiaryColorHex = 0xFF9C27B0L
     );
 
     val supportsSource: Boolean
@@ -205,7 +222,7 @@ enum class IndicatorType(
                 listOf(CrossoverMode.OFF, CrossoverMode.MA, CrossoverMode.SIGNAL)
             ATR, BBW, OBV ->
                 listOf(CrossoverMode.OFF, CrossoverMode.MA)
-            MARKET_STRUCTURE -> emptyList()
+            MARKET_STRUCTURE, CUSTOM_SCRIPT -> emptyList()
         }
 
     fun defaultSource(): IndicatorSource = when (this) {
@@ -309,9 +326,20 @@ data class IndicatorConfig(
     val paneAutoScale: Boolean = true,
     val paneMinValue: Double? = null,
     val paneMaxValue: Double? = null,
-    val marketStructure: MarketStructureConfig = MarketStructureConfig()
+    val marketStructure: MarketStructureConfig = MarketStructureConfig(),
+    val customScriptId: String? = null,
+    val customScriptName: String? = null,
+    val customScriptOverlay: Boolean = true,
+    val customScriptLineWidth: Float = 1.6f,
+    val customScriptInputOverrides: Map<String, String> = emptyMap()
 ) {
+    val isOverlay: Boolean
+        get() = if (type == IndicatorType.CUSTOM_SCRIPT) customScriptOverlay else type.overlay
+
     fun displayLabel(): String {
+        if (type == IndicatorType.CUSTOM_SCRIPT) {
+            return customScriptName?.takeIf { it.isNotBlank() } ?: "Pine Script"
+        }
         if (type == IndicatorType.MARKET_STRUCTURE) {
             return "${type.shortName} (${marketStructure.internalSwingLength}/${marketStructure.externalSwingLength})"
         }
@@ -354,17 +382,25 @@ data class IndicatorLine(
     val isArea: Boolean = false,
     val isDots: Boolean = false,
     val isDashed: Boolean = false,
+    val isStepLine: Boolean = false,
+    val isCross: Boolean = false,
+    val lineWidthDp: Float? = null,
     val markerType: IndicatorMarkerType = IndicatorMarkerType.NONE,
-    val barColorHexes: List<Long>? = null
+    val barColorHexes: List<Long?>? = null
 )
 
 data class ComputedIndicator(
     val config: IndicatorConfig,
     val lines: List<IndicatorLine>,
     val levels: List<Double> = emptyList(),
+    val levelColors: List<Long>? = null,
     val rangeMin: Double? = null,
     val rangeMax: Double? = null,
-    val marketStructure: MarketStructureResult? = null
+    val marketStructure: MarketStructureResult? = null,
+    val shapes: List<PineShapeMarker> = emptyList(),
+    val bgColors: List<Long?> = emptyList(),
+    val strategySummary: PineStrategySummary? = null,
+    val scriptError: PineError? = null
 )
 
 enum class DrawingCategory(val label: String) {
@@ -580,7 +616,10 @@ data class PositionSettingsConfig(
     val stopColorHex: Long = 0xFFF23645L,
     val entryColorHex: Long = 0L,
     val compactStats: Boolean = false,
-    val showTargetStopTags: Boolean = true
+    val showTargetStopTags: Boolean = true,
+    val showEntryLine: Boolean = true,
+    val entryLineWidth: Float = 2f,
+    val alwaysShowDetails: Boolean = false
 )
 
 data class PositionGeometry(
@@ -596,6 +635,36 @@ data class PositionGeometry(
     val riskReward: Double get() = if (risk > 1e-12) reward / risk else 0.0
     val targetPct: Double get() = if (entryPrice > 1e-12) ((targetPrice - entryPrice) / entryPrice) * 100.0 else 0.0
     val stopPct: Double get() = if (entryPrice > 1e-12) ((stopPrice - entryPrice) / entryPrice) * 100.0 else 0.0
+
+    fun rewardPips(decimals: Int): Double = reward / positionPipSize(decimals)
+    fun riskPips(decimals: Int): Double = risk / positionPipSize(decimals)
+    fun rewardPoints(decimals: Int): Double = reward / positionPointSize(decimals)
+    fun riskPoints(decimals: Int): Double = risk / positionPointSize(decimals)
+
+    companion object {
+        fun positionPointSize(decimals: Int): Double = 10.0.pow(-decimals.coerceIn(0, 8))
+
+        fun positionPipSize(decimals: Int): Double {
+            val d = decimals.coerceIn(0, 8)
+            val point = positionPointSize(d)
+            return if (d == 2 || d == 3 || d == 5) point * 10.0 else point
+        }
+
+        fun formatPips(pips: Double): String {
+            if (!pips.isFinite()) return "0"
+            val rounded = (pips * 10.0).roundToLong() / 10.0
+            return if (abs(rounded - rounded.toLong()) < 1e-6) {
+                String.format(Locale.US, "%,d", rounded.toLong())
+            } else {
+                String.format(Locale.US, "%,.1f", rounded)
+            }
+        }
+
+        fun formatPoints(points: Double): String {
+            if (!points.isFinite()) return "0"
+            return String.format(Locale.US, "%,d", points.roundToLong())
+        }
+    }
 }
 
 data class ChartDrawing(

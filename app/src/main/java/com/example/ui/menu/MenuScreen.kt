@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.network.ExchangeCatalogData
+import com.example.data.remote.AccountUiState
 import com.example.model.AppThemeMode
 import com.example.model.FeedState
 import com.example.model.FeedStatus
@@ -78,6 +79,11 @@ import com.example.ui.theme.YcSurface
 
 @Composable
 fun MenuScreen(
+    accountState: AccountUiState,
+    onSignInWithGoogle: () -> Unit,
+    onSignOut: () -> Unit,
+    onSyncNow: () -> Unit,
+    onDismissAuthError: () -> Unit,
     savedWatchlistCount: Int,
     activeAlertsCount: Int,
     feeds: Map<String, FeedState>,
@@ -141,6 +147,17 @@ fun MenuScreen(
                     )
                 }
             }
+        }
+
+        // Google Account & Cloud Sync
+        item {
+            GoogleAccountCard(
+                accountState = accountState,
+                onSignInClick = onSignInWithGoogle,
+                onSignOutClick = onSignOut,
+                onSyncNowClick = onSyncNow,
+                onDismissError = onDismissAuthError
+            )
         }
 
         // Main Settings & Appearance
@@ -324,7 +341,10 @@ fun MenuScreen(
         item { SectionHeader("Data & Diagnostics") }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                MenuInfoRow("Watchlist ($savedWatchlistCount)", "This device")
+                MenuInfoRow(
+                    "Watchlist ($savedWatchlistCount)",
+                    if (accountState.user != null) "Synced to Google" else "This device"
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier

@@ -25,6 +25,14 @@ class AlertsAndDrawingsRepository(
     private val alertDao: AlertDao,
     private val drawingDao: DrawingDao
 ) {
+    @Volatile var onAlertUpserted: ((PriceAlertEntity) -> Unit)? = null
+    @Volatile var onAlertDeleted: ((String) -> Unit)? = null
+    @Volatile var onAlertHistoryAdded: ((AlertHistoryEntity) -> Unit)? = null
+    @Volatile var onAlertHistoryCleared: ((List<AlertHistoryEntity>) -> Unit)? = null
+    @Volatile var onDrawingUpserted: ((ChartDrawingEntity) -> Unit)? = null
+    @Volatile var onDrawingDeleted: ((String) -> Unit)? = null
+    @Volatile var onDrawingsCleared: ((List<ChartDrawingEntity>) -> Unit)? = null
+
     private val _triggeredEvents = MutableSharedFlow<AlertHistoryEntry>(extraBufferCapacity = 16)
     val triggeredEvents: SharedFlow<AlertHistoryEntry> = _triggeredEvents.asSharedFlow()
 
@@ -65,34 +73,43 @@ class AlertsAndDrawingsRepository(
             lastEvaluatedPrice = currentPrice,
             createdAt = System.currentTimeMillis()
         )
-        alertDao.upsertAlert(alert.toEntity())
+        val entity = alert.toEntity()
+        alertDao.upsertAlert(entity)
+        onAlertUpserted?.invoke(entity)
         return alert
     }
 
     suspend fun updateAlert(alert: PriceAlert) {
-        alertDao.upsertAlert(alert.toEntity())
+        val entity = alert.toEntity()
+        alertDao.upsertAlert(entity)
+        onAlertUpserted?.invoke(entity)
     }
 
     suspend fun moveAlertPrice(alert: PriceAlert, newPrice: Double) {
         if (!newPrice.isFinite() || newPrice <= 0.0) return
-        alertDao.upsertAlert(
-            alert.copy(
-                price = newPrice,
-                lastEvaluatedPrice = null
-            ).toEntity()
-        )
+        val entity = alert.copy(
+            price = newPrice,
+            lastEvaluatedPrice = null
+        ).toEntity()
+        alertDao.upsertAlert(entity)
+        onAlertUpserted?.invoke(entity)
     }
 
     suspend fun toggleAlertActive(alert: PriceAlert) {
-        alertDao.upsertAlert(alert.copy(active = !alert.active).toEntity())
+        val entity = alert.copy(active = !alert.active).toEntity()
+        alertDao.upsertAlert(entity)
+        onAlertUpserted?.invoke(entity)
     }
 
     suspend fun deleteAlert(id: String) {
         alertDao.deleteAlert(id)
+        onAlertDeleted?.invoke(id)
     }
 
     suspend fun clearHistory() {
+        val entries = alertDao.getAllHistoryOnce()
         alertDao.clearHistory()
+        onAlertHistoryCleared?.invoke(entries)
     }
 
     /** Evaluates active alerts against latest price tick for [instrumentKey]. */
@@ -131,15 +148,17 @@ class AlertsAndDrawingsRepository(
                     decimals = entity.decimals,
                     triggeredAt = now
                 )
-                alertDao.insertHistory(hist.toEntity())
-                alertDao.upsertAlert(
-                    entity.copy(
-                        active = nextActive,
-                        lastEvaluatedPrice = currentPrice,
-                        triggeredCount = entity.triggeredCount + 1,
-                        lastTriggeredAt = now
-                    )
+                val histEntity = hist.toEntity()
+                val updatedAlert = entity.copy(
+                    active = nextActive,
+                    lastEvaluatedPrice = currentPrice,
+                    triggeredCount = entity.triggeredCount + 1,
+                    lastTriggeredAt = now
                 )
+                alertDao.insertHistory(histEntity)
+                alertDao.upsertAlert(updatedAlert)
+                onAlertHistoryAdded?.invoke(histEntity)
+                onAlertUpserted?.invoke(updatedAlert)
                 _triggeredEvents.tryEmit(hist)
             } else if (prev != currentPrice) {
                 alertDao.upsertAlert(entity.copy(lastEvaluatedPrice = currentPrice))
@@ -148,15 +167,20 @@ class AlertsAndDrawingsRepository(
     }
 
     suspend fun saveDrawing(drawing: ChartDrawing) {
-        drawingDao.upsertDrawing(drawing.toEntity())
+        val entity = drawing.toEntity()
+        drawingDao.upsertDrawing(entity)
+        onDrawingUpserted?.invoke(entity)
     }
 
     suspend fun deleteDrawing(id: String) {
         drawingDao.deleteDrawing(id)
+        onDrawingDeleted?.invoke(id)
     }
 
     suspend fun clearDrawings(instrumentKey: String) {
+        val existing = drawingDao.getDrawingsByInstrumentOnce(instrumentKey)
         drawingDao.clearDrawings(instrumentKey)
+        onDrawingsCleared?.invoke(existing)
     }
 
     private fun PriceAlertEntity.toDomain() = PriceAlert(

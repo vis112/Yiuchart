@@ -8,7 +8,9 @@ import com.example.data.local.WorkspacePreferences
 import com.example.data.network.ExchangeCatalogData
 import com.example.data.repository.AlertsAndDrawingsRepository
 import com.example.data.repository.MarketRepository
+import com.example.data.repository.PineScriptRepository
 import com.example.domain.IndicatorEngine
+import com.example.domain.pine.PineEvaluator
 import com.example.model.AlertCondition
 import com.example.model.AlertHistoryEntry
 import com.example.model.AlertTriggerMode
@@ -26,6 +28,10 @@ import com.example.model.IndicatorConfig
 import com.example.model.IndicatorType
 import com.example.model.LayoutPreset
 import com.example.model.MarketInstrument
+import com.example.model.PineDraft
+import com.example.model.PineExecutionResult
+import com.example.model.PinePreviewState
+import com.example.model.PineScriptRecord
 import com.example.model.PriceAlert
 import com.example.model.ReplayState
 import com.example.model.TimeframeSpec
@@ -81,7 +87,10 @@ data class ChartsUiState(
     val allAlerts: List<PriceAlert> = emptyList(),
     val alertHistory: List<AlertHistoryEntry> = emptyList(),
     val replay: ReplayState = ReplayState(),
-    val hoveredBarIndex: Int? = null
+    val hoveredBarIndex: Int? = null,
+    val savedScripts: List<PineScriptRecord> = emptyList(),
+    val pineDraft: PineDraft = PineDraft(),
+    val pinePreview: PinePreviewState? = null
 ) {
     val activePane: ChartPaneUiState
         get() = panes.getOrElse(activePaneIndex) { panes.first() }
@@ -142,14 +151,17 @@ private data class IndicatorCacheKey(
     val lastT: Long,
     val lastC: Double,
     val size: Int,
-    val indicators: List<IndicatorConfig>
+    val indicators: List<IndicatorConfig>,
+    val scriptsSignature: Int,
+    val previewSignature: Int
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChartsViewModel(
     private val marketRepo: MarketRepository,
     private val alertsDrawingsRepo: AlertsAndDrawingsRepository,
-    private val settingsStore: SettingsDataStore
+    private val settingsStore: SettingsDataStore,
+    private val pineRepo: PineScriptRepository? = null
 ) : ViewModel() {
 
     private val _paneCandles = MutableStateFlow<Map<Int, PaneCandleData>>(emptyMap())
@@ -157,6 +169,9 @@ class ChartsViewModel(
     private val _activeTool = MutableStateFlow(DrawingTool.CROSSHAIR)
     private val _replay = MutableStateFlow(ReplayState())
     private val _hoveredBar = MutableStateFlow<Int?>(null)
+    private val _pinePreview = MutableStateFlow<PinePreviewState?>(null)
+    private val _pineDraftFallback = MutableStateFlow(PineDraft())
+    private val _pineScriptsFallback = MutableStateFlow<List<PineScriptRecord>>(emptyList())
 
     private var replayJob: Job? = null
     private var pollJob: Job? = null
@@ -189,16 +204,29 @@ class ChartsViewModel(
         InteractiveBundle(paneIdx, tool, rep, hov, drw)
     }
 
+    private val pineBundleFlow = combine(
+        pineRepo?.scripts ?: _pineScriptsFallback,
+        pineRepo?.draft ?: _pineDraftFallback,
+        _pinePreview
+    ) { scripts, draft, preview ->
+        Triple(scripts, draft, preview)
+    }
+
     val uiState: StateFlow<ChartsUiState> = combine(
         settingsStore.preferences,
         marketRepo.instruments,
         _paneCandles,
         interactiveBundle,
-        combine(alertsDrawingsRepo.alerts, alertsDrawingsRepo.history) { a, h -> a to h }
-    ) { prefs: WorkspacePreferences, instMap, paneMap, iBun, alertPair ->
+        combine(
+            combine(alertsDrawingsRepo.alerts, alertsDrawingsRepo.history) { a, h -> a to h },
+            pineBundleFlow
+        ) { alertPair, pineTriple -> alertPair to pineTriple }
+    ) { prefs: WorkspacePreferences, instMap, paneMap, iBun, metaPair ->
         val paneCount = prefs.settings.layoutPreset.paneCount
         val clampedActive = iBun.activePaneIdx.coerceIn(0, paneCount - 1)
-        val (allAlerts, history) = alertPair
+        val (allAlerts, history) = metaPair.first
+        val (savedScripts, pineDraft, pinePreview) = metaPair.second
+        val scriptMap = savedScripts.associateBy { it.id }
 
         val panes = (0 until paneCount).map { idx ->
             val key = prefs.paneInstrumentKeys.getOrElse(idx) { prefs.activeInstrumentKey }
@@ -220,11 +248,12 @@ class ChartsViewModel(
             val targetInds = if (isAct || paneCount <= 2) {
                 prefs.indicators
             } else {
-                prefs.indicators.filter { it.type.overlay }
+                prefs.indicators.filter { it.isOverlay }
             }
-            val computed = computeMemoizedIndicators(idx, visCandles, targetInds)
-            val overlays = computed.filter { it.config.type.overlay }
-            val oscillators = if (isAct) computed.filter { !it.config.type.overlay } else emptyList()
+            val previewForPane = if (isAct) pinePreview else null
+            val computed = computeMemoizedIndicators(idx, visCandles, targetInds, scriptMap, previewForPane)
+            val overlays = computed.filter { it.config.isOverlay }
+            val oscillators = if (isAct) computed.filter { !it.config.isOverlay } else emptyList()
             val symAlerts = allAlerts.filter { it.instrumentKey == inst.key }
             val paneDrawings = if (isAct) iBun.drawings else emptyList()
 
@@ -270,7 +299,10 @@ class ChartsViewModel(
             allAlerts = allAlerts,
             alertHistory = history,
             replay = iBun.replay,
-            hoveredBarIndex = iBun.hoveredBar
+            hoveredBarIndex = iBun.hoveredBar,
+            savedScripts = savedScripts,
+            pineDraft = pineDraft,
+            pinePreview = pinePreview
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChartsUiState())
 
@@ -318,23 +350,72 @@ class ChartsViewModel(
     private fun computeMemoizedIndicators(
         paneIdx: Int,
         candles: List<Candle>,
-        indicators: List<IndicatorConfig>
+        indicators: List<IndicatorConfig>,
+        scriptMap: Map<String, PineScriptRecord>,
+        preview: PinePreviewState?
     ): List<ComputedIndicator> {
-        if (indicators.isEmpty() || candles.isEmpty()) return emptyList()
+        val hasPreview = preview != null && preview.visible
+        if ((indicators.isEmpty() && !hasPreview) || candles.isEmpty()) return emptyList()
         val first = candles.first()
         val last = candles.last()
+        val scriptsSig = indicators.fold(0) { acc, ind ->
+            val rec = ind.customScriptId?.let { scriptMap[it] }
+            31 * acc + (rec?.updatedAtMs?.hashCode() ?: 0)
+        }
+        val previewSig = if (hasPreview) (preview!!.revision * 31 + preview.code.hashCode()) else 0
         val key = IndicatorCacheKey(
             firstT = first.t,
             lastT = last.t,
             lastC = last.c,
             size = candles.size,
-            indicators = indicators
+            indicators = indicators,
+            scriptsSignature = scriptsSig,
+            previewSignature = previewSig
         )
         val cached = indicatorCache[paneIdx]
         if (cached != null && cached.first == key) {
             return cached.second
         }
-        val computed = indicators.map { IndicatorEngine.compute(candles, it) }
+        val computed = ArrayList<ComputedIndicator>(indicators.size + if (hasPreview) 1 else 0)
+        for (cfg in indicators) {
+            if (cfg.type == IndicatorType.CUSTOM_SCRIPT) {
+                val rec = cfg.customScriptId?.let { scriptMap[it] }
+                if (rec != null) {
+                    val res = PineEvaluator.execute(
+                        source = rec.code,
+                        candles = candles,
+                        inputOverrides = cfg.customScriptInputOverrides,
+                        fallbackName = rec.name
+                    )
+                    val effectiveCfg = cfg.copy(
+                        customScriptName = cfg.customScriptName ?: rec.name,
+                        customScriptOverlay = res.overlay
+                    )
+                    computed.add(IndicatorEngine.fromPineResult(effectiveCfg, res))
+                } else {
+                    computed.add(ComputedIndicator(cfg, emptyList()))
+                }
+            } else {
+                computed.add(IndicatorEngine.compute(candles, cfg))
+            }
+        }
+        if (hasPreview && preview != null) {
+            val res = PineEvaluator.execute(
+                source = preview.code,
+                candles = candles,
+                inputOverrides = emptyMap(),
+                fallbackName = preview.name
+            )
+            val prevCfg = IndicatorConfig(
+                id = "__pine_preview__",
+                type = IndicatorType.CUSTOM_SCRIPT,
+                visible = preview.visible,
+                customScriptId = preview.scriptId,
+                customScriptName = "Preview: ${preview.name}",
+                customScriptOverlay = res.overlay
+            )
+            computed.add(IndicatorEngine.fromPineResult(prevCfg, res))
+        }
         indicatorCache[paneIdx] = key to computed
         return computed
     }
@@ -678,7 +759,7 @@ class ChartsViewModel(
             lowerLevel = updated.lowerLevel.coerceIn(-1000.0, 1000.0),
             paneHeightRatio = updated.paneHeightRatio.coerceIn(0.08f, 0.72f),
             paneBgAlpha = updated.paneBgAlpha.coerceIn(0f, 0.9f),
-            paneDividerWidthDp = updated.paneDividerWidthDp.coerceIn(0.5f, 4f),
+            paneDividerWidthDp = updated.paneDividerWidthDp.coerceIn(0.1f, 4f),
             marketStructure = normalizedMs
         )
     }
@@ -693,7 +774,7 @@ class ChartsViewModel(
 
     fun moveIndicatorPane(id: String, direction: Int) {
         val list = uiState.value.indicators.toMutableList()
-        val oscIndices = list.indices.filter { !list[it].type.overlay && list[it].visible }
+        val oscIndices = list.indices.filter { !list[it].isOverlay && list[it].visible }
         val posInOsc = oscIndices.indexOfFirst { list[it].id == id }
         if (posInOsc < 0) return
         val targetPosInOsc = (posInOsc + direction).coerceIn(0, oscIndices.lastIndex)
@@ -729,6 +810,135 @@ class ChartsViewModel(
     fun removeIndicator(id: String) {
         val next = uiState.value.indicators.filterNot { it.id == id }
         viewModelScope.launch { settingsStore.setIndicators(next) }
+    }
+
+    // --- Pine Script Actions ---
+
+    fun addCustomScriptIndicator(record: PineScriptRecord) {
+        val existing = uiState.value.indicators.firstOrNull {
+            it.type == IndicatorType.CUSTOM_SCRIPT && it.customScriptId == record.id
+        }
+        if (existing != null) {
+            val next = uiState.value.indicators.map {
+                if (it.id == existing.id) {
+                    it.copy(
+                        visible = true,
+                        customScriptName = record.name,
+                        customScriptOverlay = record.overlay
+                    )
+                } else it
+            }
+            viewModelScope.launch { settingsStore.setIndicators(next) }
+            return
+        }
+        val cfg = IndicatorConfig(
+            id = "ind_ps_${UUID.randomUUID().toString().take(6)}",
+            type = IndicatorType.CUSTOM_SCRIPT,
+            visible = true,
+            customScriptId = record.id,
+            customScriptName = record.name,
+            customScriptOverlay = record.overlay
+        )
+        viewModelScope.launch { settingsStore.setIndicators(uiState.value.indicators + cfg) }
+    }
+
+    fun previewPineScript(code: String, name: String, scriptId: String?): PineExecutionResult {
+        val candles = uiState.value.visibleCandles
+        val result = PineEvaluator.execute(
+            source = code,
+            candles = candles,
+            inputOverrides = emptyMap(),
+            fallbackName = name.ifBlank { "Untitled Script" }
+        )
+        val nextRev = (_pinePreview.value?.revision ?: 0) + 1
+        _pinePreview.value = PinePreviewState(
+            scriptId = scriptId,
+            name = name.ifBlank { result.title.ifBlank { "Untitled Script" } },
+            code = code,
+            visible = result.isSuccess,
+            revision = nextRev,
+            lastResult = result
+        )
+        indicatorCache.clear()
+        return result
+    }
+
+    fun clearPinePreview() {
+        _pinePreview.value = null
+        indicatorCache.clear()
+    }
+
+    fun savePineScript(
+        scriptId: String?,
+        name: String,
+        code: String,
+        onSaved: (PineScriptRecord) -> Unit = {}
+    ) {
+        val repo = pineRepo ?: return
+        val (_, overlay, isStrategy) = PineEvaluator.inspectMetadata(code, name)
+        viewModelScope.launch {
+            val saved = repo.saveScript(
+                id = scriptId,
+                name = name,
+                code = code,
+                overlay = overlay,
+                isStrategy = isStrategy
+            )
+            // Keep any active indicator linked to this script in sync
+            val updatedIndicators = uiState.value.indicators.map { cfg ->
+                if (cfg.type == IndicatorType.CUSTOM_SCRIPT && cfg.customScriptId == saved.id) {
+                    cfg.copy(
+                        customScriptName = saved.name,
+                        customScriptOverlay = saved.overlay
+                    )
+                } else cfg
+            }
+            if (updatedIndicators != uiState.value.indicators) {
+                settingsStore.setIndicators(updatedIndicators)
+            }
+            indicatorCache.clear()
+            onSaved(saved)
+        }
+    }
+
+    fun autoSavePineDraft(scriptId: String?, name: String, code: String) {
+        val repo = pineRepo ?: return
+        viewModelScope.launch { repo.saveDraft(scriptId, name, code) }
+    }
+
+    fun duplicatePineScript(source: PineScriptRecord) {
+        val repo = pineRepo ?: return
+        viewModelScope.launch { repo.duplicateScript(source) }
+    }
+
+    fun renamePineScript(id: String, newName: String) {
+        val repo = pineRepo ?: return
+        viewModelScope.launch {
+            val renamed = repo.renameScript(id, newName) ?: return@launch
+            val next = uiState.value.indicators.map { cfg ->
+                if (cfg.type == IndicatorType.CUSTOM_SCRIPT && cfg.customScriptId == id) {
+                    cfg.copy(customScriptName = renamed.name)
+                } else cfg
+            }
+            if (next != uiState.value.indicators) settingsStore.setIndicators(next)
+        }
+    }
+
+    fun deletePineScript(id: String) {
+        val repo = pineRepo ?: return
+        viewModelScope.launch {
+            repo.deleteScript(id)
+            val next = uiState.value.indicators.filterNot {
+                it.type == IndicatorType.CUSTOM_SCRIPT && it.customScriptId == id
+            }
+            if (next.size != uiState.value.indicators.size) {
+                settingsStore.setIndicators(next)
+            }
+            if (_pinePreview.value?.scriptId == id) {
+                _pinePreview.value = null
+            }
+            indicatorCache.clear()
+        }
     }
 
     fun setDrawingTool(tool: DrawingTool) {
@@ -982,11 +1192,12 @@ class ChartsViewModel(
     class Factory(
         private val marketRepo: MarketRepository,
         private val alertsDrawingsRepo: AlertsAndDrawingsRepository,
-        private val settingsStore: SettingsDataStore
+        private val settingsStore: SettingsDataStore,
+        private val pineRepo: PineScriptRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ChartsViewModel(marketRepo, alertsDrawingsRepo, settingsStore) as T
+            return ChartsViewModel(marketRepo, alertsDrawingsRepo, settingsStore, pineRepo) as T
         }
     }
 }

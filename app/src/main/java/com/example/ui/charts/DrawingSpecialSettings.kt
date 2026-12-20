@@ -88,6 +88,8 @@ private val POS_ENTRY_COLORS = listOf(
     0xFF64748BL
 )
 
+private val POS_ENTRY_WIDTH_OPTIONS = listOf(0.5f, 1f, 2f, 3f, 4f, 6f)
+
 @Composable
 fun FibToolSettingsSection(
     drawing: ChartDrawing,
@@ -496,6 +498,12 @@ fun PositionToolSettingsSection(
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
+            Text(
+                text = "+${com.example.model.PositionGeometry.formatPips(g.rewardPips(safeDec))}p · +${com.example.model.PositionGeometry.formatPoints(g.rewardPoints(safeDec))}pts",
+                color = Color(pCfg.profitColorHex).copy(alpha = 0.85f),
+                fontFamily = JetBrainsMono,
+                fontSize = 9.sp
+            )
         }
         Column(horizontalAlignment = Alignment.End) {
             Text("Risk ($)", color = YcMuted, fontSize = 9.sp)
@@ -505,6 +513,12 @@ fun PositionToolSettingsSection(
                 fontFamily = JetBrainsMono,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "-${com.example.model.PositionGeometry.formatPips(g.riskPips(safeDec))}p · -${com.example.model.PositionGeometry.formatPoints(g.riskPoints(safeDec))}pts",
+                color = Color(pCfg.stopColorHex).copy(alpha = 0.85f),
+                fontFamily = JetBrainsMono,
+                fontSize = 9.sp
             )
         }
     }
@@ -637,7 +651,49 @@ fun PositionToolSettingsSection(
     PositionColorRow("Entry Line", pCfg.entryColorHex, POS_ENTRY_COLORS) {
         updatePosCfg(pCfg.copy(entryColorHex = it))
     }
+    FibToggleRow("Show entry line", pCfg.showEntryLine, "pos_toggle_entry_line") {
+        updatePosCfg(pCfg.copy(showEntryLine = it))
+    }
+    if (pCfg.showEntryLine) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Entry Line Thickness", color = YcMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                POS_ENTRY_WIDTH_OPTIONS.forEach { w ->
+                    val active = abs(pCfg.entryLineWidth - w) < 0.2f
+                    val label = if (w % 1f == 0f) "${w.toInt()}px" else "${w}px"
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (active) YcAccent.copy(alpha = 0.2f) else YcBg)
+                            .border(1.dp, if (active) YcAccent else YcLine, RoundedCornerShape(7.dp))
+                            .clickable { updatePosCfg(pCfg.copy(entryLineWidth = w)) }
+                            .padding(vertical = 6.dp)
+                            .testTag("pos_entry_width_$label")
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) YcAccent else YcInk,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
 
+    FibToggleRow("Always show value details", pCfg.alwaysShowDetails, "pos_toggle_always_details") { checked ->
+        onUpdate(
+            drawing.copy(
+                showLabels = if (checked) true else drawing.showLabels,
+                positionConfig = pCfg.copy(alwaysShowDetails = checked)
+            )
+        )
+    }
     FibToggleRow("Show TP / SL price tags", pCfg.showTargetStopTags, "pos_toggle_tp_sl_tags") {
         updatePosCfg(pCfg.copy(showTargetStopTags = it))
     }

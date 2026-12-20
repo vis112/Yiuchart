@@ -102,6 +102,12 @@ interface WatchlistDao {
     @Query("SELECT * FROM watchlist_items ORDER BY addedAt ASC")
     fun observeAllItems(): Flow<List<WatchlistItemEntity>>
 
+    @Query("SELECT * FROM watchlist_items ORDER BY addedAt ASC")
+    suspend fun getAllItemsOnce(): List<WatchlistItemEntity>
+
+    @Query("SELECT * FROM watchlist_items WHERE watchlistId = :watchlistId")
+    suspend fun getItemsByWatchlistOnce(watchlistId: String): List<WatchlistItemEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertItem(item: WatchlistItemEntity)
 
@@ -123,6 +129,9 @@ interface AlertDao {
     @Query("SELECT * FROM price_alerts WHERE active = 1")
     suspend fun getActiveAlertsOnce(): List<PriceAlertEntity>
 
+    @Query("SELECT * FROM price_alerts ORDER BY createdAt DESC")
+    suspend fun getAllAlertsOnce(): List<PriceAlertEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAlert(alert: PriceAlertEntity)
 
@@ -131,6 +140,9 @@ interface AlertDao {
 
     @Query("SELECT * FROM alert_history ORDER BY triggeredAt DESC LIMIT 100")
     fun observeHistory(): Flow<List<AlertHistoryEntity>>
+
+    @Query("SELECT * FROM alert_history ORDER BY triggeredAt DESC LIMIT 100")
+    suspend fun getAllHistoryOnce(): List<AlertHistoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHistory(entry: AlertHistoryEntity)
@@ -143,6 +155,12 @@ interface AlertDao {
 interface DrawingDao {
     @Query("SELECT * FROM chart_drawings WHERE instrumentKey = :instrumentKey")
     fun observeDrawings(instrumentKey: String): Flow<List<ChartDrawingEntity>>
+
+    @Query("SELECT * FROM chart_drawings")
+    suspend fun getAllDrawingsOnce(): List<ChartDrawingEntity>
+
+    @Query("SELECT * FROM chart_drawings WHERE instrumentKey = :instrumentKey")
+    suspend fun getDrawingsByInstrumentOnce(instrumentKey: String): List<ChartDrawingEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDrawing(drawing: ChartDrawingEntity)

@@ -1,0 +1,388 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidServerTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedStringList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isOptionalBoundedString(data, 'displayName', 120) &&
+             isOptionalBoundedString(data, 'email', 200) &&
+             isOptionalBoundedString(data, 'photoUrl', 1000) &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkspacePreferences(data) {
+      return isBoundedString(data.activeInstrumentKey, 1, 160) &&
+             isBoundedString(data.secondaryInstrumentKey, 1, 160) &&
+             isBoundedStringList(data.paneInstrumentKeys, 8) &&
+             isBoundedStringList(data.paneTimeframeIds, 8) &&
+             isBoundedString(data.timeframeId, 1, 32) &&
+             isBoundedStringList(data.customTimeframeIds, 40) &&
+             isBoundedStringList(data.pinnedTimeframeIds, 40) &&
+             isBoundedStringList(data.favoriteTools, 60) &&
+             isBoundedString(data.chartTypeId, 1, 40) &&
+             data.settings is map &&
+             data.settings.size() <= 40 &&
+             data.indicators is list &&
+             data.indicators.size() <= 60 &&
+             data.indicatorDefaults is map &&
+             data.indicatorDefaults.size() <= 80 &&
+             data.drawingToolDefaults is map &&
+             data.drawingToolDefaults.size() <= 80 &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidWatchlist(data) {
+      return isBoundedString(data.name, 1, 40) &&
+             data.createdAtMs is int && data.createdAtMs >= 0 &&
+             data.active is bool &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidWatchlistItem(data) {
+      return isBoundedString(data.watchlistId, 1, 128) &&
+             isBoundedString(data.instrumentKey, 1, 160) &&
+             isBoundedString(data.symbol, 1, 48) &&
+             isBoundedString(data.nativeSymbol, 1, 64) &&
+             isBoundedString(data.base, 1, 32) &&
+             isOptionalBoundedString(data, 'quote', 32) &&
+             isBoundedString(data.name, 1, 160) &&
+             isBoundedString(data.sourceId, 1, 40) &&
+             isBoundedString(data.productId, 1, 40) &&
+             isBoundedString(data.categoryName, 1, 40) &&
+             data.refPrice is number &&
+             (!('decimals' in data) || (data.decimals is int && data.decimals >= 0 && data.decimals <= 12)) &&
+             data.addedAt is int && data.addedAt >= 0 &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidPriceAlert(data) {
+      return isBoundedString(data.instrumentKey, 1, 160) &&
+             isBoundedString(data.symbolLabel, 1, 64) &&
+             isBoundedString(data.conditionId, 1, 40) &&
+             data.price is number &&
+             isBoundedString(data.triggerModeId, 1, 40) &&
+             data.active is bool &&
+             isBoundedString(data.message, 0, 300) &&
+             data.decimals is int && data.decimals >= 0 && data.decimals <= 12 &&
+             (!('lastEvaluatedPrice' in data) || data.lastEvaluatedPrice is number) &&
+             data.createdAtMs is int && data.createdAtMs >= 0 &&
+             data.triggeredCount is int && data.triggeredCount >= 0 &&
+             (!('lastTriggeredAt' in data) || (data.lastTriggeredAt is int && data.lastTriggeredAt >= 0)) &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidAlertHistory(data) {
+      return isBoundedString(data.alertId, 1, 128) &&
+             isBoundedString(data.instrumentKey, 1, 160) &&
+             isBoundedString(data.symbolLabel, 1, 64) &&
+             isBoundedString(data.conditionId, 1, 40) &&
+             data.targetPrice is number &&
+             data.hitPrice is number &&
+             isBoundedString(data.message, 0, 300) &&
+             data.decimals is int && data.decimals >= 0 && data.decimals <= 12 &&
+             data.triggeredAt is int && data.triggeredAt >= 0 &&
+             isValidServerTimestamp(data.createdAt);
+    }
+
+    function isValidChartDrawing(data) {
+      return isBoundedString(data.instrumentKey, 1, 160) &&
+             isBoundedString(data.toolId, 1, 40) &&
+             data.colorHex is int &&
+             data.strokeWidth is number && data.strokeWidth >= 0 && data.strokeWidth <= 30 &&
+             isBoundedString(data.lineStyleId, 1, 32) &&
+             data.fillAlpha is number && data.fillAlpha >= 0 && data.fillAlpha <= 1 &&
+             data.showLabels is bool &&
+             isBoundedString(data.customText, 0, 1000) &&
+             data.locked is bool &&
+             data.extendLeft is bool &&
+             data.extendRight is bool &&
+             data.points is list && data.points.size() <= 500 &&
+             (!('fibConfig' in data) || (data.fibConfig is map && data.fibConfig.size() <= 40)) &&
+             (!('positionConfig' in data) || (data.positionConfig is map && data.positionConfig.size() <= 40)) &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    function isValidPineScript(data) {
+      return isBoundedString(data.name, 1, 60) &&
+             isBoundedString(data.code, 0, 25000) &&
+             data.overlay is bool &&
+             data.strategy is bool &&
+             isBoundedString(data.description, 0, 200) &&
+             data.clientUpdatedAtMs is int && data.clientUpdatedAtMs >= 0 &&
+             isValidServerTimestamp(data.createdAt) &&
+             isValidServerTimestamp(data.updatedAt);
+    }
+
+    // 1. User Profile (private PII isolated to account owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() &&
+                       isValidUserProfile(incoming()) &&
+                       isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Workspace preferences (single doc 'preferences')
+      match /workspace/{docId} {
+        allow get: if isOwner(userId) && docId == 'preferences';
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         docId == 'preferences' &&
+                         incoming().keys().hasAll([
+                           'activeInstrumentKey', 'secondaryInstrumentKey', 'paneInstrumentKeys',
+                           'paneTimeframeIds', 'timeframeId', 'customTimeframeIds',
+                           'pinnedTimeframeIds', 'favoriteTools', 'chartTypeId', 'settings',
+                           'indicators', 'indicatorDefaults', 'drawingToolDefaults',
+                           'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'activeInstrumentKey', 'secondaryInstrumentKey', 'paneInstrumentKeys',
+                           'paneTimeframeIds', 'timeframeId', 'customTimeframeIds',
+                           'pinnedTimeframeIds', 'favoriteTools', 'chartTypeId', 'settings',
+                           'indicators', 'indicatorDefaults', 'drawingToolDefaults',
+                           'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWorkspacePreferences(incoming());
+        allow update: if isSignedIn() &&
+                         isValidWorkspacePreferences(incoming()) &&
+                         isOwner(userId) &&
+                         docId == 'preferences' &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'activeInstrumentKey', 'secondaryInstrumentKey', 'paneInstrumentKeys',
+                           'paneTimeframeIds', 'timeframeId', 'customTimeframeIds',
+                           'pinnedTimeframeIds', 'favoriteTools', 'chartTypeId', 'settings',
+                           'indicators', 'indicatorDefaults', 'drawingToolDefaults',
+                           'clientUpdatedAtMs', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && docId == 'preferences';
+      }
+
+      // 3. Watchlists
+      match /watchlists/{watchlistId} {
+        allow get: if isOwner(userId) && isValidId(watchlistId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(watchlistId) &&
+                         incoming().keys().hasAll(['name', 'createdAtMs', 'active', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'createdAtMs', 'active', 'clientUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidWatchlist(incoming());
+        allow update: if isSignedIn() &&
+                         isValidWatchlist(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(watchlistId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'createdAtMs', 'active', 'clientUpdatedAtMs', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(watchlistId);
+      }
+
+      // 4. Watchlist Items (custom order preserved via addedAt)
+      match /watchlistItems/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         incoming().keys().hasAll([
+                           'watchlistId', 'instrumentKey', 'symbol', 'nativeSymbol', 'base',
+                           'name', 'sourceId', 'productId', 'categoryName', 'refPrice',
+                           'addedAt', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'watchlistId', 'instrumentKey', 'symbol', 'nativeSymbol', 'base',
+                           'quote', 'name', 'sourceId', 'productId', 'categoryName', 'refPrice',
+                           'decimals', 'addedAt', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWatchlistItem(incoming());
+        allow update: if isSignedIn() &&
+                         isValidWatchlistItem(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(itemId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'watchlistId', 'instrumentKey', 'symbol', 'nativeSymbol', 'base',
+                           'quote', 'name', 'sourceId', 'productId', 'categoryName', 'refPrice',
+                           'decimals', 'addedAt', 'clientUpdatedAtMs', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      // 5. Price Alerts
+      match /alerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(alertId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(alertId) &&
+                         incoming().keys().hasAll([
+                           'instrumentKey', 'symbolLabel', 'conditionId', 'price',
+                           'triggerModeId', 'active', 'message', 'decimals',
+                           'createdAtMs', 'triggeredCount', 'clientUpdatedAtMs',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'instrumentKey', 'symbolLabel', 'conditionId', 'price',
+                           'triggerModeId', 'active', 'message', 'decimals',
+                           'lastEvaluatedPrice', 'createdAtMs', 'triggeredCount',
+                           'lastTriggeredAt', 'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPriceAlert(incoming());
+        allow update: if isSignedIn() &&
+                         isValidPriceAlert(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(alertId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'instrumentKey', 'symbolLabel', 'conditionId', 'price',
+                           'triggerModeId', 'active', 'message', 'decimals',
+                           'lastEvaluatedPrice', 'createdAtMs', 'triggeredCount',
+                           'lastTriggeredAt', 'clientUpdatedAtMs', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(alertId);
+      }
+
+      // 6. Alert History (append/delete per owner)
+      match /alertHistory/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(historyId) &&
+                         incoming().keys().hasAll([
+                           'alertId', 'instrumentKey', 'symbolLabel', 'conditionId',
+                           'targetPrice', 'hitPrice', 'message', 'decimals',
+                           'triggeredAt', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'alertId', 'instrumentKey', 'symbolLabel', 'conditionId',
+                           'targetPrice', 'hitPrice', 'message', 'decimals',
+                           'triggeredAt', 'createdAt'
+                         ]) &&
+                         isValidAlertHistory(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+
+      // 7. Chart Drawings
+      match /drawings/{drawingId} {
+        allow get: if isOwner(userId) && isValidId(drawingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(drawingId) &&
+                         incoming().keys().hasAll([
+                           'instrumentKey', 'toolId', 'colorHex', 'strokeWidth',
+                           'lineStyleId', 'fillAlpha', 'showLabels', 'customText',
+                           'locked', 'extendLeft', 'extendRight', 'points',
+                           'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'instrumentKey', 'toolId', 'colorHex', 'strokeWidth',
+                           'lineStyleId', 'fillAlpha', 'showLabels', 'customText',
+                           'locked', 'extendLeft', 'extendRight', 'points',
+                           'fibConfig', 'positionConfig', 'clientUpdatedAtMs',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidChartDrawing(incoming());
+        allow update: if isSignedIn() &&
+                         isValidChartDrawing(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(drawingId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'instrumentKey', 'toolId', 'colorHex', 'strokeWidth',
+                           'lineStyleId', 'fillAlpha', 'showLabels', 'customText',
+                           'locked', 'extendLeft', 'extendRight', 'points',
+                           'fibConfig', 'positionConfig', 'clientUpdatedAtMs', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(drawingId);
+      }
+
+      // 8. Saved Pine Scripts (private per-user indicators & strategies)
+      match /pineScripts/{scriptId} {
+        allow get: if isOwner(userId) && isValidId(scriptId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(scriptId) &&
+                         incoming().keys().hasAll([
+                           'name', 'code', 'overlay', 'strategy', 'description',
+                           'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'name', 'code', 'overlay', 'strategy', 'description',
+                           'clientUpdatedAtMs', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPineScript(incoming());
+        allow update: if isSignedIn() &&
+                         isValidPineScript(incoming()) &&
+                         isOwner(userId) &&
+                         isValidId(scriptId) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'code', 'overlay', 'strategy', 'description',
+                           'clientUpdatedAtMs', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(scriptId);
+      }
+    }
+  }
+}
