@@ -74,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +86,7 @@ import com.example.model.DrawingTool
 import com.example.model.IndicatorConfig
 import com.example.model.LayoutPreset
 import com.example.model.PriceAlert
+import com.example.model.ProductType
 import com.example.ui.components.ChangePercentPill
 import com.example.ui.components.InstrumentPickerSheet
 import com.example.ui.components.ProductTag
@@ -178,12 +180,22 @@ fun ChartsScreen(
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     val inst = state.primaryInstrument
+    val isDominance = inst.product == ProductType.DOMINANCE
+    val valueSuffix = if (isDominance) "%" else ""
     val lastCandle = state.visibleCandles.lastOrNull()
-    val livePrice = lastCandle?.c ?: inst.price ?: inst.refPrice
-    val dec = maxOf(
-        inst.decimals ?: 2,
-        ExchangeCatalogData.inferDecimals(livePrice)
-    ).coerceIn(2, 8)
+    val livePrice = if (isDominance) {
+        lastCandle?.c ?: inst.price
+    } else {
+        lastCandle?.c ?: inst.price ?: inst.refPrice
+    }
+    val dec = if (isDominance) {
+        2
+    } else {
+        maxOf(
+            inst.decimals ?: 2,
+            ExchangeCatalogData.inferDecimals(livePrice)
+        ).coerceIn(2, 8)
+    }
 
     val bullColor = Color(state.settings.bullCandleColorHex)
     val bearColor = Color(state.settings.bearCandleColorHex)
@@ -283,7 +295,7 @@ fun ChartsScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = ExchangeCatalogData.formatPrice(livePrice, dec),
+                        text = ExchangeCatalogData.formatPriceWithSuffix(livePrice, dec, valueSuffix),
                         color = YcInk,
                         fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Bold,
@@ -295,12 +307,16 @@ fun ChartsScreen(
                     ChangePercentPill(inst.changePercent)
                     val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size}" else ""
                     Text(
-                        text = if (state.isSimulated) {
-                            "Sim$barCountSuffix"
-                        } else {
-                            (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
+                        text = when {
+                            state.isUnavailable -> "Unavailable"
+                            state.isSimulated -> "Sim$barCountSuffix"
+                            else -> (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
                         },
-                        color = if (state.isSimulated) YcAmber else YcPos,
+                        color = when {
+                            state.isUnavailable -> YcNeg
+                            state.isSimulated -> YcAmber
+                            else -> YcPos
+                        },
                         fontSize = 8.5.sp,
                         maxLines = 1,
                         softWrap = false,
@@ -310,7 +326,7 @@ fun ChartsScreen(
             } else {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = ExchangeCatalogData.formatPrice(livePrice, dec),
+                        text = ExchangeCatalogData.formatPriceWithSuffix(livePrice, dec, valueSuffix),
                         color = YcInk,
                         fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Bold,
@@ -326,12 +342,16 @@ fun ChartsScreen(
                         ChangePercentPill(inst.changePercent)
                         val barCountSuffix = if (state.candles.isNotEmpty()) " · ${state.candles.size}" else ""
                         Text(
-                            text = if (state.isSimulated) {
-                                "Sim$barCountSuffix"
-                            } else {
-                                (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
+                            text = when {
+                                state.isUnavailable -> "Unavailable"
+                                state.isSimulated -> "Sim$barCountSuffix"
+                                else -> (state.statusNote ?: "${inst.source.label} live") + barCountSuffix
                             },
-                            color = if (state.isSimulated) YcAmber else YcPos,
+                            color = when {
+                                state.isUnavailable -> YcNeg
+                                state.isSimulated -> YcAmber
+                                else -> YcPos
+                            },
                             fontSize = 9.sp,
                             maxLines = 1,
                             softWrap = false,
@@ -489,10 +509,10 @@ fun ChartsScreen(
                         softWrap = false,
                         modifier = Modifier.testTag("ohlcv_candle_time")
                     )
-                    OhlcTag("O", ExchangeCatalogData.formatPrice(c.o, dec), col)
-                    OhlcTag("H", ExchangeCatalogData.formatPrice(c.h, dec), col)
-                    OhlcTag("L", ExchangeCatalogData.formatPrice(c.l, dec), col)
-                    OhlcTag("C", ExchangeCatalogData.formatPrice(c.c, dec), col)
+                    OhlcTag("O", ExchangeCatalogData.formatPriceWithSuffix(c.o, dec, valueSuffix), col)
+                    OhlcTag("H", ExchangeCatalogData.formatPriceWithSuffix(c.h, dec, valueSuffix), col)
+                    OhlcTag("L", ExchangeCatalogData.formatPriceWithSuffix(c.l, dec, valueSuffix), col)
+                    OhlcTag("C", ExchangeCatalogData.formatPriceWithSuffix(c.c, dec, valueSuffix), col)
                     OhlcTag("V", ExchangeCatalogData.formatCompactVolume(c.v), YcMuted)
 
                     if (state.chartType == ChartType.HEIKIN_ASHI) {
@@ -676,6 +696,52 @@ fun ChartsScreen(
                         onLoadMoreHistory = { paneIdx -> viewModel.loadOlderHistory(paneIdx) },
                         onReplayPreviewBarChanged = { viewModel.updateReplayPreviewBar(it) }
                     )
+
+                    if (!state.loadingCandles && state.visibleCandles.isEmpty() && state.isUnavailable) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp)
+                                .testTag("chart_data_unavailable_overlay")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(YcSurface.copy(alpha = 0.96f))
+                                    .border(1.dp, YcLine, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 20.dp, vertical = 16.dp)
+                            ) {
+                                Text(
+                                    text = "${inst.symbol} Data Unavailable",
+                                    color = YcInk,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = state.statusNote
+                                        ?: "Genuine historical market-cap dominance data could not be retrieved. No synthetic candles are shown.",
+                                    color = YcMuted,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                TextButton(
+                                    onClick = { viewModel.reloadChart() },
+                                    modifier = Modifier.testTag("chart_data_unavailable_retry")
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        color = YcAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     TradingViewToolsDrawer(
                         visible = toolsDrawerOpen,
@@ -1332,11 +1398,21 @@ private fun MultiPaneChartGrid(
         val pane = panes.getOrNull(paneIdx) ?: return
         val isActive = paneIdx == state.activePaneIndex
         val multiPane = panes.size > 1
-        val panePrice = pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
-        val dec = maxOf(
-            pane.instrument.decimals ?: 2,
-            ExchangeCatalogData.inferDecimals(panePrice)
-        ).coerceIn(2, 8)
+        val paneIsDom = pane.instrument.product == ProductType.DOMINANCE
+        val paneSuffix = if (paneIsDom) "%" else ""
+        val panePrice = if (paneIsDom) {
+            pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price
+        } else {
+            pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
+        }
+        val dec = if (paneIsDom) {
+            2
+        } else {
+            maxOf(
+                pane.instrument.decimals ?: 2,
+                ExchangeCatalogData.inferDecimals(panePrice)
+            ).coerceIn(2, 8)
+        }
 
         Column(
             modifier = modifier
@@ -1369,9 +1445,13 @@ private fun MultiPaneChartGrid(
                             .padding(end = 4.dp)
                     )
                     Spacer(Modifier.weight(1f))
-                    val pVal = pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
+                    val pVal = if (paneIsDom) {
+                        pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price
+                    } else {
+                        pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
+                    }
                     Text(
-                        text = ExchangeCatalogData.formatPrice(pVal, dec),
+                        text = ExchangeCatalogData.formatPriceWithSuffix(pVal, dec, paneSuffix),
                         color = YcInk,
                         fontFamily = JetBrainsMono,
                         fontSize = 10.sp
@@ -1422,6 +1502,7 @@ private fun MultiPaneChartGrid(
                 hasMoreHistory = pane.hasMoreHistory,
                 onLoadMoreHistory = { onLoadMoreHistory(paneIdx) },
                 compactMode = multiPane,
+                valueSuffix = paneSuffix,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
         }

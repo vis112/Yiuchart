@@ -183,6 +183,7 @@ fun ChartCanvas(
     hasMoreHistory: Boolean = true,
     onLoadMoreHistory: (() -> Unit)? = null,
     compactMode: Boolean = false,
+    valueSuffix: String = "",
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -442,9 +443,9 @@ fun ChartCanvas(
         }
     }
 
-    val samplePriceLabel = remember(displayCandles.lastOrNull()?.c, decimals) {
+    val samplePriceLabel = remember(displayCandles.lastOrNull()?.c, decimals, valueSuffix) {
         val samplePrice = displayCandles.lastOrNull()?.c ?: 100.0
-        ExchangeCatalogData.formatPrice(samplePrice, decimals)
+        ExchangeCatalogData.formatPriceWithSuffix(samplePrice, decimals, valueSuffix)
     }
     val axisWidthDp = remember(compactMode, samplePriceLabel, density.density) {
         val measuredSampleW = textMeasurer.measure(
@@ -2069,7 +2070,7 @@ fun ChartCanvas(
                     val gy = yOf(tick)
                     if (gy < edgeMarginPx || gy > mainH - edgeMarginPx) continue
                     if (abs(gy - lastDrawnTickY) < minTickGapPx) continue
-                    val label = ExchangeCatalogData.formatPrice(tick, decimals)
+                    val label = ExchangeCatalogData.formatPriceWithSuffix(tick, decimals, valueSuffix)
                     val m = textMeasurer.measureSingleLineAxisTextCached(
                         cache = textCache,
                         text = label,
@@ -2098,7 +2099,7 @@ fun ChartCanvas(
                 }
             }
             clipRect(left = plotW, top = 0f, right = size.width, bottom = mainH) {
-                val formattedLast = ExchangeCatalogData.formatPrice(lastClose, decimals)
+                val formattedLast = ExchangeCatalogData.formatPriceWithSuffix(lastClose, decimals, valueSuffix)
                 if (liveOffScreenUp || liveOffScreenDown) {
                     val arrowPrefix = if (liveOffScreenUp) "▲ " else "▼ "
                     drawAxisTag(
@@ -2720,7 +2721,7 @@ fun ChartCanvas(
                     clipRect(left = plotW, top = 0f, right = size.width, bottom = mainH) {
                         drawAxisTag(
                             textMeasurer = textMeasurer,
-                            label = ExchangeCatalogData.formatPrice(xh.price, decimals),
+                            label = ExchangeCatalogData.formatPriceWithSuffix(xh.price, decimals, valueSuffix),
                             y = cy,
                             plotW = plotW,
                             axisW = axisW,

@@ -115,7 +115,8 @@ data class CandleResult(
     val candles: List<Candle>,
     val isSimulated: Boolean,
     val sourceLabel: String,
-    val note: String? = null
+    val note: String? = null,
+    val isUnavailable: Boolean = false
 )
 
 enum class Timeframe(

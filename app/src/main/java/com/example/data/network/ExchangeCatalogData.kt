@@ -471,6 +471,11 @@ object ExchangeCatalogData {
         return String.format(Locale.US, "%,.${d}f", price)
     }
 
+    fun formatPriceWithSuffix(price: Double?, decimals: Int? = null, suffix: String = ""): String {
+        val base = formatPrice(price, decimals)
+        return if (base == "—" || suffix.isEmpty()) base else "$base$suffix"
+    }
+
     fun formatPercent(pct: Double?): String {
         if (pct == null || !pct.isFinite()) return "—"
         val sign = if (pct >= 0) "+" else ""

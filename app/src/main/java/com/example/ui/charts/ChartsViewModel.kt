@@ -33,6 +33,7 @@ import com.example.model.PineExecutionResult
 import com.example.model.PinePreviewState
 import com.example.model.PineScriptRecord
 import com.example.model.PriceAlert
+import com.example.model.ProductType
 import com.example.model.ReplayState
 import com.example.model.TimeframeSpec
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,6 +67,7 @@ data class ChartPaneUiState(
     val drawings: List<ChartDrawing> = emptyList(),
     val alerts: List<PriceAlert> = emptyList(),
     val isSimulated: Boolean = false,
+    val isUnavailable: Boolean = false,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMoreHistory: Boolean = true,
@@ -110,6 +112,9 @@ data class ChartsUiState(
     val isSimulated: Boolean
         get() = activePane.isSimulated
 
+    val isUnavailable: Boolean
+        get() = activePane.isUnavailable
+
     val loadingCandles: Boolean
         get() = activePane.loading
 
@@ -140,6 +145,8 @@ data class ChartsUiState(
 private data class PaneCandleData(
     val candles: List<Candle> = emptyList(),
     val isSimulated: Boolean = false,
+    val isUnavailable: Boolean = false,
+    val sourceLabel: String? = null,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMoreHistory: Boolean = true,
@@ -268,6 +275,7 @@ class ChartsViewModel(
                 drawings = paneDrawings,
                 alerts = symAlerts,
                 isSimulated = data.isSimulated,
+                isUnavailable = data.isUnavailable,
                 loading = data.loading,
                 loadingMore = data.loadingMore,
                 hasMoreHistory = data.hasMoreHistory,
@@ -450,13 +458,20 @@ class ChartsViewModel(
                     val inst = marketRepo.getInstrument(key) ?: ExchangeCatalogData.defaultInstruments[fallbackIdx]
                     val limit = if (sig.paneCount == 1) 1500 else 600
                     val res = marketRepo.fetchCandles(inst, tf, limit)
-                    res.candles.lastOrNull()?.c?.let { alertsDrawingsRepo.evaluateTick(inst.key, it) }
+                    res.candles.lastOrNull()?.let { last ->
+                        alertsDrawingsRepo.evaluateTick(inst.key, last.c)
+                        if (inst.product == ProductType.DOMINANCE && !res.isSimulated && !res.isUnavailable) {
+                            marketRepo.updateLivePrice(inst.key, last.c, last.t)
+                        }
+                    }
                     idx to PaneCandleData(
                         candles = res.candles,
                         isSimulated = res.isSimulated,
+                        isUnavailable = res.isUnavailable,
+                        sourceLabel = res.sourceLabel,
                         loading = false,
                         loadingMore = false,
-                        hasMoreHistory = res.candles.size >= 40,
+                        hasMoreHistory = !res.isUnavailable && res.candles.size >= 40,
                         note = res.note
                     )
                 }
@@ -542,15 +557,78 @@ class ChartsViewModel(
     private fun startLiveCandlePolling(sig: PaneLoadSignature) {
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
+            var pollCycle = 0
             while (isActive) {
                 delay(12_000L)
+                pollCycle++
                 if (_replay.value.active) continue
                 for (idx in 0 until sig.paneCount) {
                     val key = sig.keys.getOrElse(idx) { continue }
                     val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
                     val inst = marketRepo.getInstrument(key) ?: continue
+                    if (inst.product == ProductType.DOMINANCE) {
+                        // Poll dominance at a respectful 60s cadence and keep live updates on the same source index
+                        if (pollCycle % 5 != 0) continue
+                        val existing = _paneCandles.value[idx]
+                        if (existing == null || existing.candles.isEmpty() || existing.isUnavailable) {
+                            val retryLimit = if (sig.paneCount == 1) 1500 else 600
+                            val res = marketRepo.fetchCandles(inst, tf, limit = retryLimit)
+                            if (!res.isSimulated && !res.isUnavailable && res.candles.isNotEmpty()) {
+                                val last = res.candles.last()
+                                _paneCandles.update { cur ->
+                                    cur + (idx to PaneCandleData(
+                                        candles = res.candles,
+                                        isSimulated = false,
+                                        isUnavailable = false,
+                                        sourceLabel = res.sourceLabel,
+                                        loading = false,
+                                        loadingMore = false,
+                                        hasMoreHistory = res.candles.size >= 40,
+                                        note = res.note
+                                    ))
+                                }
+                                marketRepo.updateLivePrice(inst.key, last.c, last.t)
+                                alertsDrawingsRepo.evaluateTick(inst.key, last.c)
+                            }
+                        } else {
+                            val live = marketRepo.fetchLatestDominancePoint(inst)
+                            if (live != null && live.source.equals(existing.sourceLabel, ignoreCase = true)) {
+                                _paneCandles.update { cur ->
+                                    val currentPane = cur[idx] ?: return@update cur
+                                    if (currentPane.candles.isEmpty()) return@update cur
+                                    val list = currentPane.candles.toMutableList()
+                                    val last = list.last()
+                                    val bucketT = (live.timestampMs / tf.ms) * tf.ms
+                                    if (bucketT == last.t) {
+                                        list[list.lastIndex] = last.copy(
+                                            h = maxOf(last.h, live.percent),
+                                            l = minOf(last.l, live.percent),
+                                            c = live.percent
+                                        )
+                                    } else if (bucketT > last.t) {
+                                        list.add(
+                                            Candle(
+                                                t = bucketT,
+                                                o = last.c,
+                                                h = maxOf(last.c, live.percent),
+                                                l = minOf(last.c, live.percent),
+                                                c = live.percent,
+                                                v = 0.0
+                                            )
+                                        )
+                                    } else {
+                                        return@update cur
+                                    }
+                                    cur + (idx to currentPane.copy(candles = list))
+                                }
+                                marketRepo.updateLivePrice(inst.key, live.percent, live.timestampMs)
+                                alertsDrawingsRepo.evaluateTick(inst.key, live.percent)
+                            }
+                        }
+                        continue
+                    }
                     val res = marketRepo.fetchCandles(inst, tf, limit = 100)
-                    if (!res.isSimulated && res.candles.isNotEmpty()) {
+                    if (!res.isSimulated && !res.isUnavailable && res.candles.isNotEmpty()) {
                         _paneCandles.update { cur ->
                             val existing = cur[idx]
                             val merged = if (existing == null || existing.candles.isEmpty()) {
@@ -561,6 +639,8 @@ class ChartsViewModel(
                             cur + (idx to PaneCandleData(
                                 candles = merged,
                                 isSimulated = false,
+                                isUnavailable = false,
+                                sourceLabel = res.sourceLabel,
                                 loading = false,
                                 loadingMore = existing?.loadingMore ?: false,
                                 hasMoreHistory = existing?.hasMoreHistory ?: true,

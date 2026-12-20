@@ -60,9 +60,14 @@ class MarketRepository(
             refreshFeed("frankfurter:forex")
             launch { refreshFeed("coingecko:dominance") }
 
+            var cycle = 0
             while (isActive) {
                 delay(20_000L)
+                cycle++
                 refreshFeed("binance:spot")
+                if (cycle % 3 == 0) {
+                    launch { refreshFeed("coingecko:dominance") }
+                }
             }
         }
     }
@@ -160,6 +165,7 @@ class MarketRepository(
         } else {
             base
         }
+        val isDominance = def.product == com.example.model.ProductType.DOMINANCE
         return MarketInstrument(
             key = key,
             feedId = feedId,
@@ -170,9 +176,9 @@ class MarketRepository(
             nativeSymbol = native,
             base = base,
             quote = quote,
-            name = "$base ${def.product.label}",
+            name = if (isDominance) "$base Market Cap Dominance" else "$base ${def.product.label}",
             decimals = 2,
-            refPrice = 100.0
+            refPrice = if (isDominance) 0.0 else 100.0
         )
     }
 
@@ -248,5 +254,19 @@ class MarketRepository(
         anchorPrice: Double? = null
     ): CandleResult {
         return api.fetchCandles(instrument, timeframe, limit, endTimeMs, anchorPrice)
+    }
+
+    suspend fun fetchLatestDominancePoint(
+        instrument: MarketInstrument
+    ): com.example.data.network.DominanceLivePoint? {
+        return api.fetchLatestDominancePoint(instrument)
+    }
+
+    fun updateLivePrice(key: String, price: Double, asOfMs: Long) {
+        if (!price.isFinite() || price <= 0.0) return
+        _instruments.update { map ->
+            val current = map[key] ?: return@update map
+            map + (key to current.copy(price = price, refPrice = price, asOf = asOfMs))
+        }
     }
 }

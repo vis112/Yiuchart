@@ -40,6 +40,13 @@ class ExchangeApiClient {
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private val dominanceFetcher by lazy { DominanceDataFetcher(::getJsonString) }
+
+    suspend fun fetchLatestDominancePoint(instrument: MarketInstrument): DominanceLivePoint? =
+        withContext(Dispatchers.IO) {
+            dominanceFetcher.fetchLatestDominancePoint(instrument)
+        }
+
     private fun getJsonString(url: String): String {
         val ua = if (url.contains("finance.yahoo.com")) {
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -1509,13 +1516,17 @@ class ExchangeApiClient {
         val raw = getJsonString("https://api.coingecko.com/api/v3/global")
         val data = JSONObject(raw).getJSONObject("data")
         val pct = data.getJSONObject("market_cap_percentage")
+        val updatedSec = data.optLong("updated_at", 0L)
+        val asOfMs = if (updatedSec > 0L) updatedSec * 1000L else System.currentTimeMillis()
         val out = ArrayList<MarketInstrument>()
         val keys = pct.keys()
         while (keys.hasNext()) {
             val k = keys.next()
             val v = pct.optDouble(k, Double.NaN)
-            if (v.isNaN()) continue
-            val sym = "${k.uppercase()}.D"
+            val upper = k.uppercase(Locale.US)
+            if (!v.isFinite() || v <= 0.0 || v > 100.0) continue
+            if (upper == "USDT" && v !in 0.2..50.0) continue
+            val sym = "$upper.D"
             out.add(
                 MarketInstrument(
                     key = "coingecko:dominance:$sym",
@@ -1525,13 +1536,13 @@ class ExchangeApiClient {
                     category = MarketCategory.CRYPTO,
                     symbol = sym,
                     nativeSymbol = sym,
-                    base = k.uppercase(),
+                    base = upper,
                     quote = "%",
-                    name = "${k.uppercase()} Market Cap Dominance",
+                    name = "$upper Market Cap Dominance",
                     price = v,
                     decimals = 2,
                     refPrice = v,
-                    asOf = System.currentTimeMillis()
+                    asOf = asOfMs
                 )
             )
         }
@@ -1595,6 +1606,14 @@ class ExchangeApiClient {
         endTimeMs: Long? = null,
         anchorPrice: Double? = null
     ): CandleResult = withContext(Dispatchers.IO) {
+        if (instrument.product == ProductType.DOMINANCE) {
+            return@withContext dominanceFetcher.fetchDominanceCandles(
+                instrument = instrument,
+                timeframe = timeframe,
+                limit = limit,
+                endTimeMs = endTimeMs
+            )
+        }
         val nativeTf = timeframe.nativePreset()
         val baseTf = timeframe.baseFeedTimeframe()
         val factor = max(1L, (timeframe.ms / baseTf.ms)).toInt()
