@@ -55,10 +55,12 @@ class MarketRepository(
     fun startCoreFeedPolling() {
         if (pollingJob?.isActive == true) return
         pollingJob = scope.launch {
-            // Load primary Binance + Frankfurter + CoinGecko immediately
+            // Load primary Binance + Frankfurter + Dominance + Market-Cap + CME futures immediately
             refreshFeed("binance:spot")
             refreshFeed("frankfurter:forex")
             launch { refreshFeed("coingecko:dominance") }
+            launch { refreshFeed("cmc:marketcap") }
+            launch { refreshFeed("cme:futures") }
 
             var cycle = 0
             while (isActive) {
@@ -67,6 +69,8 @@ class MarketRepository(
                 refreshFeed("binance:spot")
                 if (cycle % 3 == 0) {
                     launch { refreshFeed("coingecko:dominance") }
+                    launch { refreshFeed("cmc:marketcap") }
+                    launch { refreshFeed("cme:futures") }
                 }
             }
         }
@@ -157,15 +161,28 @@ class MarketRepository(
         if (native.isBlank()) return null
         val feedId = "$sourceId:$productId"
         val def = ExchangeCatalogData.feedDefinitions.find { it.id == feedId } ?: return null
+        val isDominance = def.product == com.example.model.ProductType.DOMINANCE
+        val isMarketCap = def.product == com.example.model.ProductType.MARKET_CAP
+        val isCme = def.source == com.example.model.ExchangeId.CME
+        val resolvedNative = when {
+            isCme && native.equals("BTC1!", ignoreCase = true) -> "BTC=F"
+            isCme && native.equals("MBT1!", ignoreCase = true) -> "MBT=F"
+            isCme && !native.contains(".") && !native.contains("=") -> "$native.CME"
+            else -> native
+        }
         val (base, quote) = parseBaseQuote(def.source, def.product, native)
-        val displaySym = if (def.product == com.example.model.ProductType.OPTIONS || def.product == com.example.model.ProductType.DOMINANCE) {
+        val displaySym = if (
+            def.product == com.example.model.ProductType.OPTIONS ||
+            isDominance ||
+            isMarketCap ||
+            isCme
+        ) {
             native
         } else if (quote != null) {
             "$base/$quote"
         } else {
             base
         }
-        val isDominance = def.product == com.example.model.ProductType.DOMINANCE
         return MarketInstrument(
             key = key,
             feedId = feedId,
@@ -173,12 +190,17 @@ class MarketRepository(
             product = def.product,
             category = def.category,
             symbol = displaySym,
-            nativeSymbol = native,
+            nativeSymbol = resolvedNative,
             base = base,
             quote = quote,
-            name = if (isDominance) "$base Market Cap Dominance" else "$base ${def.product.label}",
-            decimals = 2,
-            refPrice = if (isDominance) 0.0 else 100.0
+            name = when {
+                isDominance -> "$base Market Cap Dominance"
+                isMarketCap -> "$base Crypto Market Cap"
+                isCme -> "CME Bitcoin Futures ($native)"
+                else -> "$base ${def.product.label}"
+            },
+            decimals = if (isMarketCap) 0 else 2,
+            refPrice = if (isDominance || isMarketCap || isCme) 0.0 else 100.0
         )
     }
 
@@ -189,6 +211,12 @@ class MarketRepository(
     ): Pair<String, String?> {
         if (product == com.example.model.ProductType.DOMINANCE) {
             return native.removeSuffix(".D") to "%"
+        }
+        if (product == com.example.model.ProductType.MARKET_CAP) {
+            return native.uppercase() to "USD"
+        }
+        if (source == com.example.model.ExchangeId.CME) {
+            return (if (native.uppercase().startsWith("MBT")) "MBT" else "BTC") to "USD"
         }
         if (source == com.example.model.ExchangeId.UPBIT && native.contains("-")) {
             val p = native.split("-", limit = 2)
@@ -260,6 +288,12 @@ class MarketRepository(
         instrument: MarketInstrument
     ): com.example.data.network.DominanceLivePoint? {
         return api.fetchLatestDominancePoint(instrument)
+    }
+
+    suspend fun fetchLatestMarketCapPoint(
+        instrument: MarketInstrument
+    ): com.example.data.network.DominanceLivePoint? {
+        return api.fetchLatestMarketCapPoint(instrument)
     }
 
     fun updateLivePrice(key: String, price: Double, asOfMs: Long) {

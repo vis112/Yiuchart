@@ -184,6 +184,7 @@ fun ChartCanvas(
     onLoadMoreHistory: (() -> Unit)? = null,
     compactMode: Boolean = false,
     valueSuffix: String = "",
+    compactUsd: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -443,9 +444,13 @@ fun ChartCanvas(
         }
     }
 
-    val samplePriceLabel = remember(displayCandles.lastOrNull()?.c, decimals, valueSuffix) {
+    val samplePriceLabel = remember(displayCandles.lastOrNull()?.c, decimals, valueSuffix, compactUsd) {
         val samplePrice = displayCandles.lastOrNull()?.c ?: 100.0
-        ExchangeCatalogData.formatPriceWithSuffix(samplePrice, decimals, valueSuffix)
+        if (compactUsd) {
+            ExchangeCatalogData.formatCompactUsd(samplePrice)
+        } else {
+            ExchangeCatalogData.formatPriceWithSuffix(samplePrice, decimals, valueSuffix)
+        }
     }
     val axisWidthDp = remember(compactMode, samplePriceLabel, density.density) {
         val measuredSampleW = textMeasurer.measure(
@@ -2070,7 +2075,11 @@ fun ChartCanvas(
                     val gy = yOf(tick)
                     if (gy < edgeMarginPx || gy > mainH - edgeMarginPx) continue
                     if (abs(gy - lastDrawnTickY) < minTickGapPx) continue
-                    val label = ExchangeCatalogData.formatPriceWithSuffix(tick, decimals, valueSuffix)
+                    val label = if (compactUsd) {
+                        ExchangeCatalogData.formatCompactUsd(tick)
+                    } else {
+                        ExchangeCatalogData.formatPriceWithSuffix(tick, decimals, valueSuffix)
+                    }
                     val m = textMeasurer.measureSingleLineAxisTextCached(
                         cache = textCache,
                         text = label,
@@ -2099,7 +2108,11 @@ fun ChartCanvas(
                 }
             }
             clipRect(left = plotW, top = 0f, right = size.width, bottom = mainH) {
-                val formattedLast = ExchangeCatalogData.formatPriceWithSuffix(lastClose, decimals, valueSuffix)
+                val formattedLast = if (compactUsd) {
+                    ExchangeCatalogData.formatCompactUsd(lastClose)
+                } else {
+                    ExchangeCatalogData.formatPriceWithSuffix(lastClose, decimals, valueSuffix)
+                }
                 if (liveOffScreenUp || liveOffScreenDown) {
                     val arrowPrefix = if (liveOffScreenUp) "▲ " else "▼ "
                     drawAxisTag(
@@ -2721,7 +2734,11 @@ fun ChartCanvas(
                     clipRect(left = plotW, top = 0f, right = size.width, bottom = mainH) {
                         drawAxisTag(
                             textMeasurer = textMeasurer,
-                            label = ExchangeCatalogData.formatPriceWithSuffix(xh.price, decimals, valueSuffix),
+                            label = if (compactUsd) {
+                                ExchangeCatalogData.formatCompactUsd(xh.price)
+                            } else {
+                                ExchangeCatalogData.formatPriceWithSuffix(xh.price, decimals, valueSuffix)
+                            },
                             y = cy,
                             plotW = plotW,
                             axisW = axisW,

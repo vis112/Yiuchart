@@ -69,6 +69,17 @@ import com.example.ui.theme.YcLine
 import com.example.ui.theme.YcMuted
 import com.example.ui.theme.YcSurface
 
+private enum class PickerTab(val label: String) {
+    CRYPTO("Crypto"),
+    DOMINANCE("Dominance"),
+    MARKET_CAP("Market Cap"),
+    CME_FUTURES("CME Futures"),
+    COMMODITIES("Commodities"),
+    INDICES("Indices"),
+    FOREX("Forex"),
+    STOCKS("Stocks")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InstrumentPickerSheet(
@@ -82,18 +93,27 @@ fun InstrumentPickerSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var category by remember { mutableStateOf(MarketCategory.CRYPTO) }
+    var selectedTab by remember { mutableStateOf(PickerTab.CRYPTO) }
     var productFilter by remember { mutableStateOf<ProductType?>(null) }
     var sourceFilter by remember { mutableStateOf<ExchangeId?>(null) }
     var query by remember { mutableStateOf("") }
     var visibleLimit by remember { mutableIntStateOf(40) }
 
     // Fetch matching feeds when tab or source changes
-    val relevantFeeds = remember(category, sourceFilter, productFilter) {
-        ExchangeCatalogData.feedDefinitions.filter { def ->
-            def.category == category &&
-                (sourceFilter == null || def.source == sourceFilter) &&
-                (productFilter == null || def.product == productFilter)
+    val relevantFeeds = remember(selectedTab, sourceFilter, productFilter) {
+        when (selectedTab) {
+            PickerTab.DOMINANCE -> ExchangeCatalogData.feedDefinitions.filter { it.id == "coingecko:dominance" }
+            PickerTab.MARKET_CAP -> ExchangeCatalogData.feedDefinitions.filter { it.id == "cmc:marketcap" }
+            PickerTab.CME_FUTURES -> ExchangeCatalogData.feedDefinitions.filter { it.id == "cme:futures" }
+            PickerTab.CRYPTO -> ExchangeCatalogData.feedDefinitions.filter { def ->
+                def.category == MarketCategory.CRYPTO &&
+                    (sourceFilter == null || def.source == sourceFilter) &&
+                    (productFilter == null || def.product == productFilter)
+            }
+            PickerTab.COMMODITIES -> ExchangeCatalogData.feedDefinitions.filter { it.category == MarketCategory.COMMODITIES }
+            PickerTab.INDICES -> ExchangeCatalogData.feedDefinitions.filter { it.category == MarketCategory.INDICES }
+            PickerTab.FOREX -> ExchangeCatalogData.feedDefinitions.filter { it.category == MarketCategory.FOREX }
+            PickerTab.STOCKS -> ExchangeCatalogData.feedDefinitions.filter { it.category == MarketCategory.STOCKS }
         }
     }
 
@@ -106,22 +126,50 @@ fun InstrumentPickerSheet(
         }
     }
 
-    LaunchedEffect(category, productFilter, sourceFilter, query) {
+    LaunchedEffect(selectedTab, productFilter, sourceFilter, query) {
         visibleLimit = 40
     }
 
-    val filtered = remember(allInstruments, category, productFilter, sourceFilter, query) {
-        allInstruments.values
-            .filter { inst ->
-                inst.category == category &&
+    val filtered = remember(allInstruments, selectedTab, productFilter, sourceFilter, query) {
+        val base = allInstruments.values.filter { inst ->
+            val tabMatch = when (selectedTab) {
+                PickerTab.DOMINANCE -> inst.product == ProductType.DOMINANCE
+                PickerTab.MARKET_CAP -> inst.product == ProductType.MARKET_CAP
+                PickerTab.CME_FUTURES -> inst.source == ExchangeId.CME
+                PickerTab.CRYPTO -> inst.category == MarketCategory.CRYPTO &&
                     (productFilter == null || inst.product == productFilter) &&
-                    (sourceFilter == null || inst.source == sourceFilter) &&
-                    ExchangeCatalogData.matchesQuery(inst, query)
+                    (sourceFilter == null || inst.source == sourceFilter)
+                PickerTab.COMMODITIES -> inst.category == MarketCategory.COMMODITIES
+                PickerTab.INDICES -> inst.category == MarketCategory.INDICES
+                PickerTab.FOREX -> inst.category == MarketCategory.FOREX
+                PickerTab.STOCKS -> inst.category == MarketCategory.STOCKS
             }
-            .sortedWith(
+            tabMatch && ExchangeCatalogData.matchesQuery(inst, query)
+        }
+        when (selectedTab) {
+            PickerTab.DOMINANCE -> base.sortedWith(
+                compareByDescending<MarketInstrument> {
+                    if (it.base == "OTHERS") -1.0 else (it.price ?: -2.0)
+                }.thenBy { it.symbol }
+            )
+            PickerTab.MARKET_CAP -> {
+                val order = listOf("TOTAL", "TOTAL2", "TOTAL3", "OTHERS")
+                base.sortedBy { order.indexOf(it.symbol.uppercase()).let { idx -> if (idx < 0) 99 else idx } }
+            }
+            PickerTab.CME_FUTURES -> base.sortedWith(
+                compareBy<MarketInstrument> {
+                    when (it.symbol) {
+                        "BTC1!" -> 0
+                        "MBT1!" -> 1
+                        else -> if (it.base == "BTC") 2 else 3
+                    }
+                }.thenBy { it.symbol }
+            )
+            else -> base.sortedWith(
                 compareByDescending<MarketInstrument> { it.volumeQuote ?: 0.0 }
                     .thenBy { it.symbol }
             )
+        }
     }
 
     val loadingFeeds = relevantFeeds.count { feeds[it.id]?.status == FeedStatus.LOADING }
@@ -163,7 +211,7 @@ fun InstrumentPickerSheet(
                 }
             }
 
-            // Category tabs: Crypto / Commodities / Indices / Forex / Stocks
+            // Category tabs: Crypto / Dominance / Market Cap / CME Futures / Commodities / Indices / Forex / Stocks
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -174,23 +222,23 @@ fun InstrumentPickerSheet(
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                MarketCategory.entries.forEach { cat ->
-                    val selected = category == cat
+                PickerTab.entries.forEach { tab ->
+                    val selected = selectedTab == tab
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (selected) YcAccent else Color.Transparent)
                             .clickable {
-                                category = cat
+                                selectedTab = tab
                                 productFilter = null
                                 sourceFilter = null
                             }
                             .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("picker_cat_${cat.name.lowercase()}")
+                            .testTag("picker_cat_${tab.name.lowercase()}")
                     ) {
                         Text(
-                            text = cat.label,
+                            text = tab.label,
                             color = if (selected) Color.White else YcMuted,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -202,19 +250,22 @@ fun InstrumentPickerSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Search bar supporting .P, .D, exchange names, asset names
+            // Search bar supporting .P, .D, TOTAL/TOTAL2/TOTAL3/OTHERS, CME futures, exchange names, asset names
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = when (category) {
-                            MarketCategory.CRYPTO -> "Search BTC, .P (perp), Options, BingX, CoinDCX…"
-                            MarketCategory.COMMODITIES -> "Search XAUUSD, Gold, Silver, Crude Oil…"
-                            MarketCategory.INDICES -> "Search NIFTY50, SPX, NDX, SENSEX, DXY…"
-                            MarketCategory.FOREX -> "Search EUR/USD, USD/INR, JPY, GBP…"
-                            MarketCategory.STOCKS -> "Search AAPL, NVDA, TSLA, RELIANCE, TCS…"
+                        text = when (selectedTab) {
+                            PickerTab.CRYPTO -> "Search BTC, .P, .D, TOTAL, BTC1!, BingX, CoinDCX…"
+                            PickerTab.DOMINANCE -> "Search BTC.D, ETH.D, USDT.D, USDC.D, OTHERS.D…"
+                            PickerTab.MARKET_CAP -> "Search TOTAL, TOTAL2, TOTAL3, OTHERS…"
+                            PickerTab.CME_FUTURES -> "Search BTC1!, MBT1!, Micro Bitcoin, expiry…"
+                            PickerTab.COMMODITIES -> "Search XAUUSD, Gold, Silver, Crude Oil…"
+                            PickerTab.INDICES -> "Search NIFTY50, SPX, NDX, SENSEX, DXY…"
+                            PickerTab.FOREX -> "Search EUR/USD, USD/INR, JPY, GBP…"
+                            PickerTab.STOCKS -> "Search AAPL, NVDA, TSLA, RELIANCE, TCS…"
                         },
                         color = YcMuted,
                         fontSize = 13.sp
@@ -242,7 +293,7 @@ fun InstrumentPickerSheet(
                     .testTag("instrument_search_input")
             )
 
-            if (category == MarketCategory.CRYPTO) {
+            if (selectedTab == PickerTab.CRYPTO) {
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier
@@ -254,8 +305,10 @@ fun InstrumentPickerSheet(
                     listOf(
                         ProductType.SPOT,
                         ProductType.PERPETUAL,
+                        ProductType.FUTURES,
                         ProductType.OPTIONS,
-                        ProductType.DOMINANCE
+                        ProductType.DOMINANCE,
+                        ProductType.MARKET_CAP
                     ).forEach { pt ->
                         FilterChipPill(pt.label, productFilter == pt) { productFilter = pt }
                     }
@@ -282,6 +335,7 @@ fun InstrumentPickerSheet(
                         ExchangeId.WAZIRX,
                         ExchangeId.ZEBPAY,
                         ExchangeId.MUDREX,
+                        ExchangeId.CME,
                         ExchangeId.COINMARKETCAP,
                         ExchangeId.COINGECKO,
                         ExchangeId.COINBASE
@@ -366,8 +420,13 @@ fun InstrumentPickerSheet(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
+                            val displayVal = if (inst.product == ProductType.DOMINANCE || inst.product == ProductType.MARKET_CAP || inst.source == ExchangeId.CME) {
+                                ExchangeCatalogData.formatInstrumentValue(inst.price, inst.product, inst.decimals)
+                            } else {
+                                ExchangeCatalogData.formatPrice(inst.price ?: inst.refPrice, inst.decimals)
+                            }
                             Text(
-                                text = ExchangeCatalogData.formatPrice(inst.price ?: inst.refPrice, inst.decimals),
+                                text = displayVal,
                                 color = YcInk,
                                 fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,

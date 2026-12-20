@@ -100,6 +100,7 @@ fun ProductTag(product: ProductType) {
         ProductType.FUTURES -> YcAmberBg to YcAmber
         ProductType.OPTIONS -> YcPurple.copy(alpha = 0.18f) to YcPurple
         ProductType.DOMINANCE -> YcTeal.copy(alpha = 0.18f) to YcTeal
+        ProductType.MARKET_CAP -> YcPurple.copy(alpha = 0.22f) to YcPurple
         ProductType.SPOT -> YcCardElevated to YcMuted
     }
     Text(

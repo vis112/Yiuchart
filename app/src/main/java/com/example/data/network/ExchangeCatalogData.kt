@@ -84,8 +84,13 @@ object ExchangeCatalogData {
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.COINMARKETCAP,
-            products = listOf(ProductType.SPOT),
-            summary = "CoinMarketCap global crypto listings & market rankings."
+            products = listOf(ProductType.SPOT, ProductType.DOMINANCE, ProductType.MARKET_CAP),
+            summary = "CoinMarketCap global crypto listings, dominance & market-cap indices."
+        ),
+        ExchangeDescriptor(
+            exchange = ExchangeId.CME,
+            products = listOf(ProductType.FUTURES),
+            summary = "CME Group Bitcoin (BTC1!) & Micro Bitcoin (MBT1!) futures via Yahoo Finance."
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.YAHOO,
@@ -99,7 +104,7 @@ object ExchangeCatalogData {
         ),
         ExchangeDescriptor(
             exchange = ExchangeId.COINGECKO,
-            products = listOf(ProductType.SPOT, ProductType.DOMINANCE),
+            products = listOf(ProductType.SPOT, ProductType.DOMINANCE, ProductType.MARKET_CAP),
             summary = "CoinGecko spot crypto market rankings, OHLC & .D dominance indices."
         )
     )
@@ -143,7 +148,9 @@ object ExchangeCatalogData {
         FeedDefinition("coinbase:spot", ExchangeId.COINBASE, ProductType.SPOT, MarketCategory.CRYPTO, "Coinbase Spot", "api.exchange.coinbase.com /products", 45_000L),
         FeedDefinition("coinmarketcap:spot", ExchangeId.COINMARKETCAP, ProductType.SPOT, MarketCategory.CRYPTO, "CoinMarketCap Listings", "pro-api.coinmarketcap.com /public-api/v3/cryptocurrency/listings/latest", 60_000L),
         FeedDefinition("coingecko:spot", ExchangeId.COINGECKO, ProductType.SPOT, MarketCategory.CRYPTO, "CoinGecko Spot Markets", "api.coingecko.com /api/v3/coins/markets", 60_000L),
-        FeedDefinition("coingecko:dominance", ExchangeId.COINGECKO, ProductType.DOMINANCE, MarketCategory.CRYPTO, "CoinGecko Dominance", "api.coingecko.com /api/v3/global", 120_000L),
+        FeedDefinition("coingecko:dominance", ExchangeId.COINGECKO, ProductType.DOMINANCE, MarketCategory.CRYPTO, "Crypto Dominance Indices", "api.coingecko.com /api/v3/global + CoinMarketCap", 120_000L),
+        FeedDefinition("cmc:marketcap", ExchangeId.COINMARKETCAP, ProductType.MARKET_CAP, MarketCategory.CRYPTO, "Crypto Market-Cap Indices", "api.coinmarketcap.com /data-api/v3/global-metrics/quotes/latest", 120_000L),
+        FeedDefinition("cme:futures", ExchangeId.CME, ProductType.FUTURES, MarketCategory.CRYPTO, "CME Bitcoin Futures", "query1.finance.yahoo.com /v8/finance/chart (BTC=F, MBT=F)", 60_000L),
 
         FeedDefinition("frankfurter:forex", ExchangeId.FRANKFURTER, ProductType.SPOT, MarketCategory.FOREX, "Frankfurter FX", "api.frankfurter.dev /v1/latest", 300_000L),
         FeedDefinition("yahoo:commodities", ExchangeId.YAHOO, ProductType.FUTURES, MarketCategory.COMMODITIES, "Commodities Futures", "query1.finance.yahoo.com /v8/finance/chart", 60_000L),
@@ -257,6 +264,55 @@ object ExchangeCatalogData {
         name = name,
         refPrice = ref,
         decimals = dec
+    )
+
+    private fun dominanceInst(base: String, name: String) = MarketInstrument(
+        key = "coingecko:dominance:$base.D",
+        feedId = "coingecko:dominance",
+        source = ExchangeId.COINGECKO,
+        product = ProductType.DOMINANCE,
+        category = MarketCategory.CRYPTO,
+        symbol = "$base.D",
+        nativeSymbol = "$base.D",
+        base = base,
+        quote = "%",
+        name = name,
+        price = null,
+        refPrice = 0.0,
+        decimals = 2
+    )
+
+    private fun marketCapInst(symbol: String, name: String) = MarketInstrument(
+        key = "coinmarketcap:market_cap:$symbol",
+        feedId = "cmc:marketcap",
+        source = ExchangeId.COINMARKETCAP,
+        product = ProductType.MARKET_CAP,
+        category = MarketCategory.CRYPTO,
+        symbol = symbol,
+        nativeSymbol = symbol,
+        base = symbol,
+        quote = "USD",
+        name = name,
+        price = null,
+        refPrice = 0.0,
+        decimals = 0
+    )
+
+    private fun cmeFuturesInst(symbol: String, yahooTicker: String, name: String, expiry: String? = null) = MarketInstrument(
+        key = "cme:futures:$symbol",
+        feedId = "cme:futures",
+        source = ExchangeId.CME,
+        product = ProductType.FUTURES,
+        category = MarketCategory.CRYPTO,
+        symbol = symbol,
+        nativeSymbol = yahooTicker,
+        base = if (symbol.startsWith("MBT")) "MBT" else "BTC",
+        quote = "USD",
+        name = name,
+        price = null,
+        refPrice = 0.0,
+        expiry = expiry,
+        decimals = 2
     )
 
     private fun stockInst(symbol: String, yahooTicker: String, name: String, quote: String, ref: Double, dec: Int = 2) = MarketInstrument(
@@ -390,6 +446,23 @@ object ExchangeCatalogData {
         option(ExchangeId.DELTA, "BTC", "P-BTC-94000", "Delta India BTC Put 94k", 1480.0),
         option(ExchangeId.DELTA, "ETH", "C-ETH-3500", "Delta India ETH Call 3500", 165.0),
 
+        // Crypto Dominance Indices (no placeholder prices — live feeds populate dynamically)
+        dominanceInst("BTC", "Bitcoin Market Cap Dominance"),
+        dominanceInst("ETH", "Ethereum Market Cap Dominance"),
+        dominanceInst("USDT", "Tether Market Cap Dominance"),
+        dominanceInst("USDC", "USDC Market Cap Dominance"),
+        dominanceInst("OTHERS", "Other Cryptocurrencies Dominance (Excl. Top 10)"),
+
+        // Crypto Market-Cap Indices (no placeholder prices — live feeds populate)
+        marketCapInst("TOTAL", "Total Crypto Market Cap"),
+        marketCapInst("TOTAL2", "Crypto Market Cap Excl. BTC"),
+        marketCapInst("TOTAL3", "Crypto Market Cap Excl. BTC & ETH"),
+        marketCapInst("OTHERS", "Other Crypto Market Cap (Excl. Top 10)"),
+
+        // Bitcoin CME Futures (continuous front-month; dated expirations discovered dynamically from Yahoo Finance)
+        cmeFuturesInst("BTC1!", "BTC=F", "CME Bitcoin Futures (Continuous Front-Month)"),
+        cmeFuturesInst("MBT1!", "MBT=F", "CME Micro Bitcoin Futures (Continuous Front-Month)"),
+
         // Forex
         fx("EUR", "USD", "Euro / US Dollar", 1.055),
         fx("GBP", "USD", "British Pound / US Dollar", 1.275),
@@ -482,6 +555,23 @@ object ExchangeCatalogData {
         return String.format(Locale.US, "%s%.2f%%", sign, pct)
     }
 
+    fun formatCompactUsd(value: Double?): String {
+        if (value == null || !value.isFinite() || value <= 0.0) return "—"
+        return when {
+            value >= 1_000_000_000_000.0 -> String.format(Locale.US, "$%.2fT", value / 1_000_000_000_000.0)
+            value >= 1_000_000_000.0 -> String.format(Locale.US, "$%.2fB", value / 1_000_000_000.0)
+            value >= 1_000_000.0 -> String.format(Locale.US, "$%.2fM", value / 1_000_000.0)
+            value >= 1_000.0 -> String.format(Locale.US, "$%.1fK", value / 1_000.0)
+            else -> String.format(Locale.US, "$%.2f", value)
+        }
+    }
+
+    fun formatInstrumentValue(price: Double?, product: ProductType, decimals: Int? = null): String = when (product) {
+        ProductType.DOMINANCE -> if (price == null || !price.isFinite() || price <= 0.0) "—" else formatPriceWithSuffix(price, 2, "%")
+        ProductType.MARKET_CAP -> formatCompactUsd(price)
+        else -> formatPrice(price, decimals)
+    }
+
     fun formatCompactVolume(vol: Double?): String {
         if (vol == null || !vol.isFinite() || vol <= 0) return "—"
         return when {
@@ -492,7 +582,7 @@ object ExchangeCatalogData {
         }
     }
 
-    /** Multi-exchange search matching YouChart rules: .P, .D, asset names, pairs, products, exchanges. */
+    /** Multi-exchange search matching YouChart rules: .P, .D, TOTAL/TOTAL2/TOTAL3/OTHERS, CME futures, asset names, pairs, products, exchanges. */
     fun matchesQuery(inst: MarketInstrument, rawQuery: String): Boolean {
         val q = rawQuery.trim()
         if (q.isEmpty()) return true
@@ -500,6 +590,7 @@ object ExchangeCatalogData {
             .replace("coinmarket cap", "coinmarketcap")
             .replace("coin market cap", "coinmarketcap")
             .replace("coin gecko", "coingecko")
+            .replace("market cap", "marketcap")
         val tokens = normQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
         val normSymbol = inst.symbol.lowercase(Locale.US).replace("/", "")
         val normNative = inst.nativeSymbol.lowercase(Locale.US)
@@ -512,6 +603,7 @@ object ExchangeCatalogData {
                 "coinswith" -> "coinswitch"
                 "cmc" -> "coinmarketcap"
                 "cg" -> "coingecko"
+                "mcap" -> "marketcap"
                 else -> rawTok
             }
             when {
@@ -519,6 +611,10 @@ object ExchangeCatalogData {
                     inst.product == ProductType.PERPETUAL
                 tok == ".d" || tok == "dominance" || tok == "dom" ->
                     inst.product == ProductType.DOMINANCE
+                tok == "marketcap" || tok == "cap" ->
+                    inst.product == ProductType.MARKET_CAP
+                tok == "cme" ->
+                    inst.source == ExchangeId.CME || normName.contains("cme")
                 tok.endsWith(".p") -> {
                     val sym = tok.removeSuffix(".p").replace("/", "")
                     inst.product == ProductType.PERPETUAL && (normSymbol.contains(sym) || normNative.contains(sym))

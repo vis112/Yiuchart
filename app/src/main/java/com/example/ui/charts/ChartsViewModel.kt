@@ -460,7 +460,7 @@ class ChartsViewModel(
                     val res = marketRepo.fetchCandles(inst, tf, limit)
                     res.candles.lastOrNull()?.let { last ->
                         alertsDrawingsRepo.evaluateTick(inst.key, last.c)
-                        if (inst.product == ProductType.DOMINANCE && !res.isSimulated && !res.isUnavailable) {
+                        if ((inst.product == ProductType.DOMINANCE || inst.product == ProductType.MARKET_CAP) && !res.isSimulated && !res.isUnavailable) {
                             marketRepo.updateLivePrice(inst.key, last.c, last.t)
                         }
                     }
@@ -566,8 +566,8 @@ class ChartsViewModel(
                     val key = sig.keys.getOrElse(idx) { continue }
                     val tf = TimeframeSpec.fromId(sig.tfs.getOrElse(idx) { "1h" })
                     val inst = marketRepo.getInstrument(key) ?: continue
-                    if (inst.product == ProductType.DOMINANCE) {
-                        // Poll dominance at a respectful 60s cadence and keep live updates on the same source index
+                    if (inst.product == ProductType.DOMINANCE || inst.product == ProductType.MARKET_CAP) {
+                        // Poll dominance and market-cap indices at a respectful 60s cadence and keep live updates on the same source index
                         if (pollCycle % 5 != 0) continue
                         val existing = _paneCandles.value[idx]
                         if (existing == null || existing.candles.isEmpty() || existing.isUnavailable) {
@@ -591,7 +591,11 @@ class ChartsViewModel(
                                 alertsDrawingsRepo.evaluateTick(inst.key, last.c)
                             }
                         } else {
-                            val live = marketRepo.fetchLatestDominancePoint(inst)
+                            val live = if (inst.product == ProductType.MARKET_CAP) {
+                                marketRepo.fetchLatestMarketCapPoint(inst)
+                            } else {
+                                marketRepo.fetchLatestDominancePoint(inst)
+                            }
                             if (live != null && live.source.equals(existing.sourceLabel, ignoreCase = true)) {
                                 _paneCandles.update { cur ->
                                     val currentPane = cur[idx] ?: return@update cur

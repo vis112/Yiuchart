@@ -13,7 +13,8 @@ enum class ProductType(val id: String, val label: String, val shortBadge: String
     PERPETUAL("perpetual", "Perpetual", "PERP"),
     FUTURES("futures", "Futures", "FUT"),
     OPTIONS("options", "Options", "OPT"),
-    DOMINANCE("dominance", "Dominance", "DOM")
+    DOMINANCE("dominance", "Dominance", "DOM"),
+    MARKET_CAP("market_cap", "Market Cap", "MCAP")
 }
 
 enum class ExchangeId(val id: String, val label: String) {
@@ -34,6 +35,7 @@ enum class ExchangeId(val id: String, val label: String) {
     COINMARKETCAP("coinmarketcap", "CoinMarketCap"),
     FRANKFURTER("frankfurter", "Frankfurter FX"),
     COINGECKO("coingecko", "CoinGecko"),
+    CME("cme", "CME"),
     YAHOO("yahoo", "Yahoo Finance"),
     BUILTIN("builtin", "Reference")
 }

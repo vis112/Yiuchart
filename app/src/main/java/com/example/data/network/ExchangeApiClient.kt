@@ -9,6 +9,9 @@ import com.example.model.ProductType
 import com.example.model.Timeframe
 import com.example.model.TimeframeSpec
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -41,10 +44,16 @@ class ExchangeApiClient {
         .build()
 
     private val dominanceFetcher by lazy { DominanceDataFetcher(::getJsonString) }
+    private val marketIndicesFetcher by lazy { MarketIndicesFetcher(::getJsonString, dominanceFetcher) }
 
     suspend fun fetchLatestDominancePoint(instrument: MarketInstrument): DominanceLivePoint? =
         withContext(Dispatchers.IO) {
             dominanceFetcher.fetchLatestDominancePoint(instrument)
+        }
+
+    suspend fun fetchLatestMarketCapPoint(instrument: MarketInstrument): DominanceLivePoint? =
+        withContext(Dispatchers.IO) {
+            marketIndicesFetcher.fetchLatestMarketCapPoint(instrument)
         }
 
     private fun getJsonString(url: String): String {
@@ -142,7 +151,9 @@ class ExchangeApiClient {
             "coinmarketcap:spot" -> fetchCoinMarketCapSpot(feedId)
             "coingecko:spot" -> fetchCoinGeckoSpot(feedId)
             "frankfurter:forex" -> fetchFrankfurterForex(feedId)
-            "coingecko:dominance" -> fetchCoinGeckoDominance(feedId)
+            "coingecko:dominance" -> dominanceFetcher.fetchDominanceDiscovery(feedId)
+            "cmc:marketcap" -> marketIndicesFetcher.fetchMarketCapDiscovery(feedId)
+            "cme:futures" -> fetchCmeFuturesFeed(feedId)
             "yahoo:commodities" -> fetchYahooCategoryFeed(MarketCategory.COMMODITIES, feedId)
             "yahoo:indices" -> fetchYahooCategoryFeed(MarketCategory.INDICES, feedId)
             "yahoo:stocks" -> fetchYahooCategoryFeed(MarketCategory.STOCKS, feedId)
@@ -1549,41 +1560,157 @@ class ExchangeApiClient {
         return out.sortedByDescending { it.price ?: 0.0 }
     }
 
+    private suspend fun fetchCmeFuturesFeed(feedId: String): List<MarketInstrument> = coroutineScope {
+        data class Candidate(
+            val symbol: String,
+            val yahooTicker: String,
+            val base: String,
+            val name: String,
+            val expiry: String?
+        )
+
+        val candidates = ArrayList<Candidate>()
+        // Continuous front-month contracts (always included)
+        candidates.add(Candidate("BTC1!", "BTC=F", "BTC", "CME Bitcoin Futures (Continuous Front-Month)", null))
+        candidates.add(Candidate("MBT1!", "MBT=F", "MBT", "CME Micro Bitcoin Futures (Continuous Front-Month)", null))
+
+        // Dynamically generate upcoming active quarterly (H/M/U/Z) + front 2 serial monthly expirations
+        val monthCodes = listOf('F', 'G', 'H', 'J', 'K', 'M', 'N', 'Q', 'U', 'V', 'X', 'Z')
+        val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        val startYear = cal.get(java.util.Calendar.YEAR)
+        val startMonth = cal.get(java.util.Calendar.MONTH) // 0-based
+        val activeExpiries = ArrayList<Triple<Char, String, String>>() // code, YY, "MMM YYYY"
+        for (offset in 0 until 12) {
+            val totalM = startMonth + offset
+            val yr = startYear + (totalM / 12)
+            val mo = totalM % 12
+            val isQuarterly = mo in setOf(2, 5, 8, 11)
+            val isFrontSerial = offset < 2
+            if (isQuarterly || isFrontSerial) {
+                val yy = (yr % 100).toString().padStart(2, '0')
+                activeExpiries.add(Triple(monthCodes[mo], yy, "${monthNames[mo]} $yr"))
+            }
+            if (activeExpiries.size >= 5) break
+        }
+        for ((code, yy, label) in activeExpiries) {
+            candidates.add(Candidate("BTC$code$yy", "BTC$code$yy.CME", "BTC", "CME Bitcoin Futures ($label)", label))
+            candidates.add(Candidate("MBT$code$yy", "MBT$code$yy.CME", "MBT", "CME Micro Bitcoin Futures ($label)", label))
+        }
+
+        val results = candidates.map { cand ->
+            async(Dispatchers.IO) {
+                val live = runCatching { fetchYahooSingleQuote(cand.yahooTicker) }.getOrNull()
+                if (live != null) {
+                    MarketInstrument(
+                        key = "cme:futures:${cand.symbol}",
+                        feedId = feedId,
+                        source = ExchangeId.CME,
+                        product = ProductType.FUTURES,
+                        category = MarketCategory.CRYPTO,
+                        symbol = cand.symbol,
+                        nativeSymbol = cand.yahooTicker,
+                        base = cand.base,
+                        quote = "USD",
+                        name = cand.name,
+                        price = live.price,
+                        change = live.change,
+                        changePercent = live.changePercent,
+                        high = live.high,
+                        low = live.low,
+                        volumeBase = live.volume,
+                        expiry = cand.expiry,
+                        decimals = 2,
+                        refPrice = live.price,
+                        asOf = live.asOfMs
+                    )
+                } else if (cand.expiry == null) {
+                    // Always surface BTC1! and MBT1! even if offline, with NO fake price
+                    MarketInstrument(
+                        key = "cme:futures:${cand.symbol}",
+                        feedId = feedId,
+                        source = ExchangeId.CME,
+                        product = ProductType.FUTURES,
+                        category = MarketCategory.CRYPTO,
+                        symbol = cand.symbol,
+                        nativeSymbol = cand.yahooTicker,
+                        base = cand.base,
+                        quote = "USD",
+                        name = cand.name,
+                        price = null,
+                        expiry = null,
+                        decimals = 2,
+                        refPrice = 0.0,
+                        asOf = null
+                    )
+                } else {
+                    // Do NOT emit unverified dated expirations Yahoo does not return
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
+
+        results
+    }
+
+    private data class YahooQuoteSnapshot(
+        val price: Double,
+        val change: Double?,
+        val changePercent: Double?,
+        val high: Double?,
+        val low: Double?,
+        val volume: Double?,
+        val asOfMs: Long
+    )
+
+    private fun fetchYahooSingleQuote(ticker: String): YahooQuoteSnapshot? {
+        val encoded = java.net.URLEncoder.encode(ticker, "UTF-8")
+        val raw = getWithFallback(
+            listOf(
+                "https://query1.finance.yahoo.com/v8/finance/chart/$encoded?interval=1d&range=5d",
+                "https://query2.finance.yahoo.com/v8/finance/chart/$encoded?interval=1d&range=5d"
+            )
+        )
+        val meta = JSONObject(raw)
+            .getJSONObject("chart")
+            .getJSONArray("result")
+            .getJSONObject(0)
+            .getJSONObject("meta")
+        val last = meta.optDouble("regularMarketPrice", Double.NaN)
+        if (!last.isFinite() || last <= 0.0) return null
+        val prev = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", Double.NaN))
+        val chg = if (prev.isFinite() && prev > 0.0) last - prev else null
+        val chgPct = if (chg != null && prev > 0.0) (chg / prev) * 100.0 else null
+        val marketTimeSec = meta.optLong("regularMarketTime", 0L)
+        return YahooQuoteSnapshot(
+            price = last,
+            change = chg,
+            changePercent = chgPct,
+            high = meta.optDouble("regularMarketDayHigh").takeIf { it.isFinite() && it > 0.0 },
+            low = meta.optDouble("regularMarketDayLow").takeIf { it.isFinite() && it > 0.0 },
+            volume = meta.optDouble("regularMarketVolume").takeIf { it.isFinite() && it >= 0.0 },
+            asOfMs = if (marketTimeSec > 0L) marketTimeSec * 1000L else System.currentTimeMillis()
+        )
+    }
+
     private fun fetchYahooCategoryFeed(category: MarketCategory, feedId: String): List<MarketInstrument> {
         val targets = ExchangeCatalogData.defaultInstruments.filter { it.category == category && it.source == ExchangeId.YAHOO }
         val out = ArrayList<MarketInstrument>(targets.size)
         for (inst in targets) {
             try {
-                val encoded = java.net.URLEncoder.encode(inst.nativeSymbol, "UTF-8")
-                val raw = getWithFallback(
-                    listOf(
-                        "https://query1.finance.yahoo.com/v8/finance/chart/$encoded?interval=1d&range=5d",
-                        "https://query2.finance.yahoo.com/v8/finance/chart/$encoded?interval=1d&range=5d"
+                val quote = fetchYahooSingleQuote(inst.nativeSymbol) ?: continue
+                out.add(
+                    inst.copy(
+                        price = quote.price,
+                        change = quote.change,
+                        changePercent = quote.changePercent,
+                        high = quote.high,
+                        low = quote.low,
+                        volumeBase = quote.volume,
+                        refPrice = quote.price,
+                        asOf = quote.asOfMs
                     )
                 )
-                val meta = JSONObject(raw)
-                    .getJSONObject("chart")
-                    .getJSONArray("result")
-                    .getJSONObject(0)
-                    .getJSONObject("meta")
-                val last = meta.optDouble("regularMarketPrice", Double.NaN)
-                val prev = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", Double.NaN))
-                if (!last.isNaN() && last > 0.0) {
-                    val chg = if (!prev.isNaN() && prev > 0.0) last - prev else null
-                    val chgPct = if (chg != null && prev > 0.0) (chg / prev) * 100.0 else null
-                    out.add(
-                        inst.copy(
-                            price = last,
-                            change = chg,
-                            changePercent = chgPct,
-                            high = meta.optDouble("regularMarketDayHigh").takeIf { !it.isNaN() },
-                            low = meta.optDouble("regularMarketDayLow").takeIf { !it.isNaN() },
-                            volumeBase = meta.optDouble("regularMarketVolume").takeIf { !it.isNaN() },
-                            refPrice = last,
-                            asOf = System.currentTimeMillis()
-                        )
-                    )
-                }
             } catch (_: Exception) {
                 // Keep default catalog entry if a specific ticker fails
             }
@@ -1613,6 +1740,62 @@ class ExchangeApiClient {
                 limit = limit,
                 endTimeMs = endTimeMs
             )
+        }
+        if (instrument.product == ProductType.MARKET_CAP) {
+            return@withContext marketIndicesFetcher.fetchMarketCapCandles(
+                instrument = instrument,
+                timeframe = timeframe,
+                limit = limit,
+                endTimeMs = endTimeMs
+            )
+        }
+        if (instrument.source == ExchangeId.CME) {
+            val baseTf = timeframe.baseFeedTimeframe()
+            val isResampled = timeframe.nativePreset() == null || timeframe.id == "1M"
+            val factor = max(1L, (timeframe.ms / baseTf.ms)).toInt()
+            val fetchLimit = if (!isResampled) limit else min(3000, max(limit, limit * factor + factor))
+            return@withContext try {
+                val raw = fetchYahooCandles(instrument, baseTf, fetchLimit, endTimeMs)
+                    .filter { c ->
+                        c.o.isFinite() && c.h.isFinite() && c.l.isFinite() && c.c.isFinite() &&
+                            c.o > 0.0 && c.h > 0.0 && c.l > 0.0 && c.c > 0.0
+                    }
+                    .let { list ->
+                        val filtered = if (endTimeMs != null) list.filter { it.t < endTimeMs } else list
+                        filtered.distinctBy { it.t }.sortedBy { it.t }
+                    }
+                val finalCandles = if (raw.isNotEmpty() && isResampled) {
+                    resampleCandles(raw, timeframe.ms).takeLast(limit)
+                } else {
+                    raw.takeLast(max(limit, 5000))
+                }
+                if (finalCandles.isEmpty()) {
+                    CandleResult(
+                        candles = emptyList(),
+                        isSimulated = false,
+                        isUnavailable = true,
+                        sourceLabel = "CME",
+                        note = "Genuine CME futures data for ${instrument.symbol} (${instrument.nativeSymbol}) is unavailable"
+                    )
+                } else {
+                    val note = if (isResampled) "CME (${instrument.nativeSymbol}) · resampled from ${baseTf.label}" else "CME (${instrument.nativeSymbol}) via Yahoo Finance"
+                    CandleResult(
+                        candles = finalCandles,
+                        isSimulated = false,
+                        isUnavailable = false,
+                        sourceLabel = "CME",
+                        note = note
+                    )
+                }
+            } catch (_: Exception) {
+                CandleResult(
+                    candles = emptyList(),
+                    isSimulated = false,
+                    isUnavailable = true,
+                    sourceLabel = "CME",
+                    note = "Genuine CME futures data for ${instrument.symbol} (${instrument.nativeSymbol}) is unavailable"
+                )
+            }
         }
         val nativeTf = timeframe.nativePreset()
         val baseTf = timeframe.baseFeedTimeframe()
@@ -1852,7 +2035,7 @@ class ExchangeApiClient {
                 }
             }
         }
-        ExchangeId.YAHOO, ExchangeId.FRANKFURTER -> fetchYahooCandles(instrument, timeframe, limit, endTimeMs)
+        ExchangeId.YAHOO, ExchangeId.FRANKFURTER, ExchangeId.CME -> fetchYahooCandles(instrument, timeframe, limit, endTimeMs)
         else -> {
             if (instrument.category == MarketCategory.CRYPTO && instrument.quote in setOf("USDT", "USD", "USDC")) {
                 val fallbackInst = instrument.copy(

@@ -754,8 +754,17 @@ private fun WatchlistInstrumentCard(
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
+                val formattedVal = if (
+                    instrument.product == com.example.model.ProductType.DOMINANCE ||
+                    instrument.product == com.example.model.ProductType.MARKET_CAP ||
+                    instrument.source == com.example.model.ExchangeId.CME
+                ) {
+                    ExchangeCatalogData.formatInstrumentValue(instrument.price, instrument.product, instrument.decimals)
+                } else {
+                    ExchangeCatalogData.formatPrice(instrument.price ?: instrument.refPrice, instrument.decimals)
+                }
                 Text(
-                    text = ExchangeCatalogData.formatPrice(instrument.price ?: instrument.refPrice, instrument.decimals),
+                    text = formattedVal,
                     color = YcInk,
                     fontFamily = JetBrainsMono,
                     fontWeight = FontWeight.Bold,

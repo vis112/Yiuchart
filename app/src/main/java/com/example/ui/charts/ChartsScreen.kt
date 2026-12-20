@@ -181,20 +181,29 @@ fun ChartsScreen(
 
     val inst = state.primaryInstrument
     val isDominance = inst.product == ProductType.DOMINANCE
+    val isMarketCap = inst.product == ProductType.MARKET_CAP
+    val isNoPlaceholder = isDominance || isMarketCap || inst.source == com.example.model.ExchangeId.CME
     val valueSuffix = if (isDominance) "%" else ""
     val lastCandle = state.visibleCandles.lastOrNull()
-    val livePrice = if (isDominance) {
+    val livePrice = if (isNoPlaceholder) {
         lastCandle?.c ?: inst.price
     } else {
         lastCandle?.c ?: inst.price ?: inst.refPrice
     }
-    val dec = if (isDominance) {
-        2
-    } else {
-        maxOf(
+    val dec = when {
+        isDominance -> 2
+        isMarketCap -> 0
+        else -> maxOf(
             inst.decimals ?: 2,
             ExchangeCatalogData.inferDecimals(livePrice)
         ).coerceIn(2, 8)
+    }
+    val formatPrimaryValue: (Double?) -> String = { v ->
+        if (isMarketCap) {
+            ExchangeCatalogData.formatCompactUsd(v)
+        } else {
+            ExchangeCatalogData.formatPriceWithSuffix(v, dec, valueSuffix)
+        }
     }
 
     val bullColor = Color(state.settings.bullCandleColorHex)
@@ -295,7 +304,7 @@ fun ChartsScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = ExchangeCatalogData.formatPriceWithSuffix(livePrice, dec, valueSuffix),
+                        text = formatPrimaryValue(livePrice),
                         color = YcInk,
                         fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Bold,
@@ -326,7 +335,7 @@ fun ChartsScreen(
             } else {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = ExchangeCatalogData.formatPriceWithSuffix(livePrice, dec, valueSuffix),
+                        text = formatPrimaryValue(livePrice),
                         color = YcInk,
                         fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Bold,
@@ -509,10 +518,10 @@ fun ChartsScreen(
                         softWrap = false,
                         modifier = Modifier.testTag("ohlcv_candle_time")
                     )
-                    OhlcTag("O", ExchangeCatalogData.formatPriceWithSuffix(c.o, dec, valueSuffix), col)
-                    OhlcTag("H", ExchangeCatalogData.formatPriceWithSuffix(c.h, dec, valueSuffix), col)
-                    OhlcTag("L", ExchangeCatalogData.formatPriceWithSuffix(c.l, dec, valueSuffix), col)
-                    OhlcTag("C", ExchangeCatalogData.formatPriceWithSuffix(c.c, dec, valueSuffix), col)
+                    OhlcTag("O", formatPrimaryValue(c.o), col)
+                    OhlcTag("H", formatPrimaryValue(c.h), col)
+                    OhlcTag("L", formatPrimaryValue(c.l), col)
+                    OhlcTag("C", formatPrimaryValue(c.c), col)
                     OhlcTag("V", ExchangeCatalogData.formatCompactVolume(c.v), YcMuted)
 
                     if (state.chartType == ChartType.HEIKIN_ASHI) {
@@ -723,7 +732,7 @@ fun ChartsScreen(
                                 )
                                 Text(
                                     text = state.statusNote
-                                        ?: "Genuine historical market-cap dominance data could not be retrieved. No synthetic candles are shown.",
+                                        ?: "Genuine historical data for ${inst.symbol} could not be retrieved. No synthetic candles are shown.",
                                     color = YcMuted,
                                     fontSize = 12.sp,
                                     textAlign = TextAlign.Center
@@ -1399,16 +1408,18 @@ private fun MultiPaneChartGrid(
         val isActive = paneIdx == state.activePaneIndex
         val multiPane = panes.size > 1
         val paneIsDom = pane.instrument.product == ProductType.DOMINANCE
+        val paneIsMcap = pane.instrument.product == ProductType.MARKET_CAP
+        val paneNoPlaceholder = paneIsDom || paneIsMcap || pane.instrument.source == com.example.model.ExchangeId.CME
         val paneSuffix = if (paneIsDom) "%" else ""
-        val panePrice = if (paneIsDom) {
+        val panePrice = if (paneNoPlaceholder) {
             pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price
         } else {
             pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
         }
-        val dec = if (paneIsDom) {
-            2
-        } else {
-            maxOf(
+        val dec = when {
+            paneIsDom -> 2
+            paneIsMcap -> 0
+            else -> maxOf(
                 pane.instrument.decimals ?: 2,
                 ExchangeCatalogData.inferDecimals(panePrice)
             ).coerceIn(2, 8)
@@ -1445,13 +1456,17 @@ private fun MultiPaneChartGrid(
                             .padding(end = 4.dp)
                     )
                     Spacer(Modifier.weight(1f))
-                    val pVal = if (paneIsDom) {
+                    val pVal = if (paneNoPlaceholder) {
                         pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price
                     } else {
                         pane.visibleCandles.lastOrNull()?.c ?: pane.instrument.price ?: pane.instrument.refPrice
                     }
                     Text(
-                        text = ExchangeCatalogData.formatPriceWithSuffix(pVal, dec, paneSuffix),
+                        text = if (paneIsMcap) {
+                            ExchangeCatalogData.formatCompactUsd(pVal)
+                        } else {
+                            ExchangeCatalogData.formatPriceWithSuffix(pVal, dec, paneSuffix)
+                        },
                         color = YcInk,
                         fontFamily = JetBrainsMono,
                         fontSize = 10.sp
@@ -1503,6 +1518,7 @@ private fun MultiPaneChartGrid(
                 onLoadMoreHistory = { onLoadMoreHistory(paneIdx) },
                 compactMode = multiPane,
                 valueSuffix = paneSuffix,
+                compactUsd = paneIsMcap,
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
         }
